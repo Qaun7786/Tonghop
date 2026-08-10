@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu Desktop STV PREMIUM (RDP)
+name: 🐧 Ubuntu SSH Server STV PREMIUM
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
           - '12h'
 
 jobs:
-  Ubuntu-RDP-Setup:
+  Ubuntu-SSH-Setup:
     runs-on: ubuntu-latest
     timeout-minutes: 780
 
@@ -25,7 +25,7 @@ jobs:
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
-          echo -e "\033[1;33m🐧 AI STV PREMIUM UBUNTU DESKTOP\033[0m"
+          echo -e "\033[1;33m🐧 AI STV PREMIUM UBUNTU SSH SERVER\033[0m"
           echo -e "\033[1;32m⚡ Powered by AI STV\033[0m"
           echo -e "\033[1;35m🕒 Thời gian: ${{ github.event.inputs.duration }}\033[0m"
           echo ""
@@ -41,89 +41,51 @@ jobs:
           done
           echo -e "\r✅ Hệ thống đã sẵn sàng!                    "
 
-      # ---------- CÀI ĐẶT DESKTOP ----------
-      - name: 🖥️ CÀI ĐẶT XFCE & xRDP
+      # ---------- CÀI ĐẶT SSH SERVER ----------
+      - name: 🔧 CÀI ĐẶT SSH SERVER
         run: |
           echo ""
-          echo "🖥️  ĐANG CÀI ĐẶT XFCE + xRDP..."
+          echo "🔧 ĐANG CÀI ĐẶT SSH SERVER..."
 
-          # Cập nhật và cài đặt
+          # Cài đặt SSH server
           sudo apt update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt install -y \
-            xfce4 \
-            xfce4-goodies \
-            xrdp \
-            dbus-x11 \
-            xorg \
-            xserver-xorg-core
+          sudo apt install -y openssh-server sudo curl wget git htop nano vim tmux
 
-          # Cấu hình D-Bus
-          sudo systemctl enable dbus
-          sudo systemctl start dbus
+          # Cấu hình SSH
+          sudo sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config
+          sudo sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config
+          sudo sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config
 
-          # Cấu hình xrdp
-          sudo systemctl enable xrdp
-          sudo systemctl start xrdp
+          # Cho phép empty password (cho phép login không cần mật khẩu - TẠM THỜI)
+          sudo sed -i 's/#PermitEmptyPasswords no/PermitEmptyPasswords yes/' /etc/ssh/sshd_config
 
-          # Tạo file .xsession cho user
-          echo "startxfce4" | sudo tee /etc/skel/.xsession
-          echo "startxfce4" | sudo tee /root/.xsession
+          # Restart SSH
+          sudo systemctl enable ssh
+          sudo systemctl restart ssh
 
-          # Tạo file .xinitrc
-          echo "exec startxfce4" | sudo tee /etc/skel/.xinitrc
-          echo "exec startxfce4" | sudo tee /root/.xinitrc
+          # Mở port 22 trên firewall
+          sudo ufw allow 22/tcp || true
 
-          # Cấu hình startwm.sh cho xrdp
-          sudo tee /etc/xrdp/startwm.sh << 'EOF'
-          #!/bin/sh
-          if test -r /etc/profile; then
-            . /etc/profile
-          fi
+          echo "✅ SSH Server đã được cài đặt!"
 
-          if test -r /etc/default/locale; then
-            . /etc/default/locale
-            test -z "${LANG:-}" || export LANG
-            test -z "${LANGUAGE:-}" || export LANGUAGE
-            test -z "${LC_ALL:-}" || export LC_ALL
-            test -z "${LC_MESSAGES:-}" || export LC_MESSAGES
-          fi
-
-          if test -r ~/.profile; then
-            . ~/.profile
-          fi
-
-          # Start XFCE session
-          exec startxfce4
-          EOF
-
-          sudo chmod +x /etc/xrdp/startwm.sh
-
-          # Mở port 3389 trên firewall
-          sudo ufw allow 3389/tcp || true
-
-          # Restart xrdp
-          sudo systemctl restart xrdp
-
-          echo "✅ Cài đặt hoàn tất!"
-
-      # ---------- TẠO USER ----------
+      # ---------- TẠO USER PREMIUM ----------
       - name: 👤 TẠO TÀI KHOẢN PREMIUM
         run: |
           echo ""
           echo "👤 ĐANG TẠO TÀI KHOẢN PREMIUM"
 
           # Tạo mật khẩu ngẫu nhiên
-          if [ -n "$CUSTOM_RDP_PASS" ]; then
-            PASSWORD="$CUSTOM_RDP_PASS"
+          if [ -n "$CUSTOM_SSH_PASS" ]; then
+            PASSWORD="$CUSTOM_SSH_PASS"
             echo "│ ℹ️  Dùng mật khẩu tùy chỉnh từ env"
           else
-            PASSWORD=$(tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom 2>/dev/null | head -c 8)
+            PASSWORD=$(tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom 2>/dev/null | head -c 12)
             if [ -z "$PASSWORD" ]; then
-              PASSWORD=$(date +%s | sha256sum | base64 | head -c 8)
+              PASSWORD=$(date +%s | sha256sum | base64 | head -c 12)
             fi
           fi
 
-          # Xóa user cũ
+          # Xóa user cũ nếu có
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
 
           # Tạo user mới
@@ -134,24 +96,51 @@ jobs:
           sudo usermod -aG sudo AISTV-PREMIUM
           echo "AISTV-PREMIUM ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/AISTV-PREMIUM
 
-          # Copy cấu hình từ /etc/skel
-          sudo cp -r /etc/skel/. /home/AISTV-PREMIUM/
-          sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM
-
-          # Tạo file .xsession cho user
-          echo "startxfce4" | sudo tee /home/AISTV-PREMIUM/.xsession
-          echo "exec startxfce4" | sudo tee /home/AISTV-PREMIUM/.xinitrc
-          sudo chown AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/.xsession
-          sudo chown AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/.xinitrc
+          # Tạo thư mục .ssh cho user
+          sudo mkdir -p /home/AISTV-PREMIUM/.ssh
+          sudo chmod 700 /home/AISTV-PREMIUM/.ssh
+          sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/.ssh
 
           echo "│ ✅ Tạo user AISTV-PREMIUM thành công"
-          echo "RDP_USER=AISTV-PREMIUM" >> $GITHUB_ENV
-          echo "RDP_PASS=$PASSWORD" >> $GITHUB_ENV
-          echo "$PASSWORD" > /tmp/rdp_password.txt
+          echo "SSH_USER=AISTV-PREMIUM" >> $GITHUB_ENV
+          echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
+          echo "$PASSWORD" > /tmp/ssh_password.txt
 
           echo "✅ Tài khoản: AISTV-PREMIUM đã sẵn sàng"
 
-      # ---------- TAILSCALE ----------
+      # ---------- CÀI ĐẶT CÔNG CỤ HỮU ÍCH ----------
+      - name: 📦 CÀI ĐẶT CÔNG CỤ
+        run: |
+          echo ""
+          echo "📦 CÀI ĐẶT CÔNG CỤ HỮU ÍCH..."
+
+          # Cài đặt các công cụ phổ biến
+          sudo apt install -y \
+            python3 python3-pip python3-venv \
+            build-essential \
+            curl wget git \
+            htop neofetch \
+            tmux screen \
+            vim nano \
+            net-tools \
+            dnsutils \
+            unzip zip \
+            ca-certificates \
+            gnupg \
+            lsb-release
+
+          # Cài Docker (tùy chọn)
+          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+          sudo sh /tmp/get-docker.sh 2>/dev/null || true
+          sudo usermod -aG docker AISTV-PREMIUM 2>/dev/null || true
+
+          # Cài Node.js (tùy chọn)
+          curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - 2>/dev/null || true
+          sudo apt install -y nodejs 2>/dev/null || true
+
+          echo "✅ Cài đặt công cụ hoàn tất!"
+
+      # ---------- CẤU HÌNH TAILSCALE ----------
       - name: 🌐 THIẾT LẬP MẠNG PREMIUM
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
@@ -164,7 +153,7 @@ jobs:
             curl -fsSL https://tailscale.com/install.sh | sh
           fi
 
-          # Kết nối
+          # Kết nối Tailscale
           sudo tailscale up --authkey="$TAILSCALE_AUTH_KEY" \
                             --hostname="ai-stv-ubuntu-$GITHUB_RUN_ID" \
                             --accept-routes --accept-dns --reset
@@ -190,7 +179,7 @@ jobs:
       # ---------- HIỂN THỊ THÔNG TIN ----------
       - name: 🎉 THÔNG TIN KẾT NỐI
         run: |
-          PASSWORD=$(cat /tmp/rdp_password.txt 2>/dev/null || echo "Không thể đọc mật khẩu")
+          PASSWORD=$(cat /tmp/ssh_password.txt 2>/dev/null || echo "Không thể đọc mật khẩu")
 
           DURATION_INPUT="${{ github.event.inputs.duration }}"
           case "$DURATION_INPUT" in
@@ -207,36 +196,44 @@ jobs:
           START_DATE=$(date -u -d "@$START_EPOCH" "+%Y-%m-%d %H:%M:%S")
           END_DATE=$(date -u -d "@$END_EPOCH" "+%Y-%m-%d %H:%M:%S")
 
+          # Lấy thông tin hệ thống
+          CPU_CORES=$(nproc)
+          RAM_TOTAL=$(free -h | awk '/^Mem:/ {print $2}')
+          DISK_TOTAL=$(df -h / | awk 'NR==2 {print $2}')
+
           echo ""
-          echo "┌───────────────────────────────────────────────────────┐"
-          echo "│              🎉 KẾT NỐI THÀNH CÔNG!                        │"
-          echo "├───────────────────────────────────────────────────────┤"
+          echo "┌─────────────────────────────────────────────────────────────────────────┐"
+          echo "│                    🎉 SSH KẾT NỐI THÀNH CÔNG!                            │"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
           echo "│ 🌐  Địa chỉ IP: $TAILSCALE_IP"
           echo "│ 👤  Tài khoản: AISTV-PREMIUM"
           echo "│ 🔐  Mật khẩu: $PASSWORD"
           echo "│ ⏰  Thời lượng: $DISPLAY_TIME"
           echo "│ 🕐  Bắt đầu: $START_DATE (UTC)"
           echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
-          echo "│ 📍  Port: 3389 (RDP)"
-          echo "├───────────────────────────────────────────────────────┤"
-          echo "│ 💡  HƯỚNG DẪN KẾT NỐI:                                    │"
-          echo "│                                                               │"
-          echo "│  Windows:                                                   │"
-          echo "│    - Mở Remote Desktop Connection (mstsc)                    │"
-          echo "│    - Nhập: $TAILSCALE_IP                                    │"
-          echo "│                                                               │"
-          echo "│  macOS:                                                     │"
-          echo "│    - Cài Microsoft Remote Desktop từ App Store              │"
-          echo "│    - Add PC → PC name: $TAILSCALE_IP                       │"
-          echo "│                                                               │"
-          echo "│  Linux:                                                     │"
-          echo "│    - Remmina hoặc Vinagre: $TAILSCALE_IP                   │"
-          echo "│                                                               │"
-          echo "│  Username: AISTV-PREMIUM                                      │"
-          echo "│  Password: $PASSWORD                                        │"
-          echo "├───────────────────────────────────────────────────────┤"
-          echo "│ 🚀  Enjoy your Ubuntu Desktop!                                  │"
-          echo "└───────────────────────────────────────────────────────┘"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
+          echo "│ 💻  THÔNG TIN HỆ THỐNG:                                                │"
+          echo "│    - CPU Cores: $CPU_CORES"
+          echo "│    - RAM: $RAM_TOTAL"
+          echo "│    - Disk: $DISK_TOTAL"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
+          echo "│ 💡  HƯỚNG DẪN KẾT NỐI:                                                  │"
+          echo "│                                                                         │"
+          echo "│  SSH (từ terminal):                                                     │"
+          echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                     │"
+          echo "│    Password: $PASSWORD                                                  │"
+          echo "│                                                                         │"
+          echo "│  SCP (copy file):                                                       │"
+          echo "│    scp file.txt AISTV-PREMIUM@$TAILSCALE_IP:/home/AISTV-PREMIUM/      │"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
+          echo "│ 📦  CÔNG CỤ ĐÃ CÀI ĐẶT:                                                │"
+          echo "│    - Docker, Node.js, Python3, pip                                     │"
+          echo "│    - git, curl, wget, htop, tmux, vim, nano                           │"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
+          echo "│ 🚀  Chạy AI model trên máy này:                                         │"
+          echo "│    ollama run llama3.2                                                 │"
+          echo "│    hoặc dùng Python với transformers                                   │"
+          echo "└─────────────────────────────────────────────────────────────────────────┘"
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
 
@@ -252,10 +249,11 @@ jobs:
 
           echo ""
           echo "🔄 BẮT ĐẦU DUY TRÌ PHIÊN LÀM VIỆC..."
-          echo "💎 Phiên: AI STV PREMIUM (Ubuntu Desktop)"
-          echo "🔗 Kết nối: $TAILSCALE_IP (RDP port 3389)"
+          echo "💎 Phiên: AI STV PREMIUM (Ubuntu SSH)"
+          echo "🔗 Kết nối SSH: $TAILSCALE_IP:22"
           echo ""
-          echo "📌 Lưu ý: Lần đầu kết nối có thể mất 10-15 giây để load desktop"
+          echo "📌 Lệnh kết nối: ssh AISTV-PREMIUM@$TAILSCALE_IP"
+          echo "🔑 Password: $(cat /tmp/ssh_password.txt)"
           echo ""
 
           while true; do
@@ -266,11 +264,11 @@ jobs:
               break
             fi
             
-            # Kiểm tra xrdp mỗi 2 phút
-            if (( REMAINING % 120 < 5 )); then
-              if ! systemctl is-active --quiet xrdp; then
-                echo -e "\n⚠️  xrdp đã dừng, khởi động lại..."
-                sudo systemctl restart xrdp
+            # Kiểm tra SSH mỗi 5 phút
+            if (( REMAINING % 300 < 5 )); then
+              if ! systemctl is-active --quiet ssh; then
+                echo -e "\n⚠️  SSH đã dừng, khởi động lại..."
+                sudo systemctl restart ssh
               fi
             fi
             
@@ -292,14 +290,7 @@ jobs:
           echo "🧹 ĐANG DỌN DẸP HỆ THỐNG..."
 
           # Xóa file mật khẩu
-          rm -f /tmp/rdp_password.txt
-
-          # Dừng xrdp
-          sudo systemctl stop xrdp || true
-          sudo systemctl disable xrdp || true
-          
-          # Xóa firewall rules
-          sudo ufw delete allow 3389/tcp || true
+          rm -f /tmp/ssh_password.txt
 
           # Xóa user
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
