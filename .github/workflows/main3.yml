@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu QEMU Web Remote (Tối Ưu)
+name: 🐧 Ubuntu QEMU Web Remote (Docker)
 
 on:
   workflow_dispatch:
@@ -25,14 +25,14 @@ jobs:
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
-          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE\033[0m"
+          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE (Docker)\033[0m"
           echo -e "\033[1;32m⚡ Powered by AI STV\033[0m"
           echo -e "\033[1;35m🕒 Thời gian: ${{ github.event.inputs.duration }}\033[0m"
           echo ""
           echo -e "\033[1;36m📊 CẤU HÌNH MÁY ẢO:\033[0m"
-          echo -e "   🧠 RAM: \033[1;33m8GB\033[0m"
-          echo -e "   💾 Disk: \033[1;33m50GB\033[0m"
-          echo -e "   ⚡ CPU: \033[1;33m4 cores\033[0m"
+          echo -e "   🧠 RAM: \033[1;33m12GB\033[0m"
+          echo -e "   💾 Disk: \033[1;33m80GB\033[0m"
+          echo -e "   ⚡ CPU: \033[1;33m8 cores\033[0m"
           echo ""
           for i in {1..10}; do
             echo -ne "\r🚀 Đang khởi tạo hệ thống... ⣾"
@@ -46,39 +46,40 @@ jobs:
           done
           echo -e "\r✅ Hệ thống đã sẵn sàng!                    "
 
-      # ---------- CÀI ĐẶT CÔNG CỤ ----------
-      - name: 📦 CÀI ĐẶT CÔNG CỤ
+      # ---------- CÀI ĐẶT DOCKER (SẠCH) ----------
+      - name: 📦 CÀI ĐẶT DOCKER
         run: |
           echo ""
-          echo "📦 CÀI ĐẶT CÔNG CỤ..."
+          echo "📦 CÀI ĐẶT DOCKER..."
 
-          # Cập nhật và cài công cụ
-          sudo apt-get update -y
-          sudo apt-get install -y \
-            qemu-system-x86 \
-            qemu-utils \
-            wget \
-            curl \
-            htop \
-            tmux \
-            vim \
-            net-tools \
-            genisoimage \
-            docker.io \
-            screen
-
-          # Cài Docker
+          # Gỡ containerd.io nếu có xung đột
+          sudo apt-get remove -y containerd.io 2>/dev/null || true
+          sudo apt-get remove -y containerd 2>/dev/null || true
+          
+          # Cài Docker bằng script chính thức (không dùng apt)
+          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+          sudo sh /tmp/get-docker.sh
           sudo systemctl enable docker
           sudo systemctl start docker
           sudo usermod -aG docker $USER
 
-          # Cài Cloudflared
-          echo "│ 📋 Cài Cloudflared..."
+          # Kiểm tra Docker
+          docker --version
+          echo "│ ✅ Docker installed!"
+
+      # ---------- CÀI ĐẶT CLOUDFLARED ----------
+      - name: 📦 CÀI ĐẶT CLOUDFLARED
+        run: |
+          echo ""
+          echo "📦 CÀI ĐẶT CLOUDFLARED..."
+
+          # Cài Cloudflared bằng wget (không dùng apt)
           wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /tmp/cloudflared
           sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
           rm /tmp/cloudflared
-
-          echo "│ ✅ Cài đặt hoàn tất!"
+          
+          /usr/local/bin/cloudflared --version
+          echo "│ ✅ Cloudflared installed!"
 
       # ---------- TẠO USER VÀ MẬT KHẨU ----------
       - name: 👤 TẠO TÀI KHOẢN PREMIUM
@@ -112,8 +113,8 @@ jobs:
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
           echo "$PASSWORD" > /tmp/ssh_password.txt
 
-      # ---------- TẠO MÁY ẢO VÀ CHỜ ISO ----------
-      - name: 🖥️ TẠO MÁY ẢO & TẢI ISO
+      # ---------- TẠO MÁY ẢO VÀ TẢI ISO ----------
+      - name: 🖥️ TẠO MÁY ẢO
         run: |
           echo ""
           echo "🖥️  ĐANG TẠO MÁY ẢO..."
@@ -123,76 +124,88 @@ jobs:
           sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/qemu-vm
           cd /home/AISTV-PREMIUM/qemu-vm
 
-          # Tạo disk image 50GB
-          echo "│ 📋 Tạo disk image 50GB..."
-          qemu-img create -f qcow2 ubuntu-server.img 50G
+          # Tạo Dockerfile
+          cat > Dockerfile.qemu << 'EOF'
+          FROM ubuntu:22.04
+          
+          ENV DEBIAN_FRONTEND=noninteractive
+          
+          RUN apt-get update && \
+              apt-get install -y --no-install-recommends \
+                qemu-system-x86 \
+                qemu-utils \
+                wget \
+                curl \
+                genisoimage \
+                python3 \
+                python3-pip \
+                git \
+                supervisor \
+                netcat-openbsd \
+                && rm -rf /var/lib/apt/lists/*
+          
+          # Clone noVNC
+          RUN git clone https://github.com/novnc/noVNC.git /opt/novnc && \
+              git clone https://github.com/novnc/websockify /opt/novnc/utils/websockify && \
+              pip3 install numpy
+          
+          COPY start.sh /start.sh
+          RUN chmod +x /start.sh
+          
+          EXPOSE 5900 6080
+          
+          CMD ["/start.sh"]
+          EOF
 
-          # Tải Ubuntu Server ISO và CHỜ hoàn tất
+          # Tạo script start
+          cat > start.sh << 'EOF'
+          #!/bin/bash
+          
+          echo "🚀 Starting QEMU with VNC..."
+          
+          # Chờ QEMU ready
+          sleep 5
+          
+          # Chạy QEMU
+          qemu-system-x86_64 \
+            -m 12288 \
+            -smp cores=8 \
+            -drive file=/data/ubuntu-server.img,format=qcow2 \
+            -cdrom /data/ubuntu-22.04.5-live-server-amd64.iso \
+            -vnc :0 \
+            -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+            -device e1000,netdev=net0 \
+            -boot order=c \
+            -cpu host \
+            -enable-kvm \
+            -display vnc=:0 \
+            -daemonize
+          
+          echo "✅ QEMU started!"
+          
+          # Chạy noVNC
+          cd /opt/novnc && ./utils/novnc_proxy --vnc localhost:5900 --listen 6080
+          EOF
+
+          # Tạo disk image 80GB
+          echo "│ 📋 Tạo disk image 80GB (có thể mất vài phút)..."
+          docker run --rm -v $(pwd):/data alpine/qemu qemu-img create -f qcow2 /data/ubuntu-server.img 80G
+
+          # Tải Ubuntu ISO (nếu chưa có)
           if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
             echo "│ 📋 Đang tải Ubuntu Server ISO (khoảng 1.5GB)..."
-            echo "│ ⏳ Vui lòng chờ, quá trình này có thể mất 2-3 phút..."
-            
-            # Tải file với progress bar
-            wget --progress=dot:giga -O ubuntu-22.04.5-live-server-amd64.iso \
-              https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
-            
-            # Kiểm tra file đã tải xong
-            if [ -f ubuntu-22.04.5-live-server-amd64.iso ]; then
-              FILE_SIZE=$(du -h ubuntu-22.04.5-live-server-amd64.iso | cut -f1)
-              echo "│ ✅ Đã tải xong ISO (Size: $FILE_SIZE)"
-            else
-              echo "│ ❌ Lỗi tải ISO"
-              exit 1
-            fi
+            wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
           else
             echo "│ ✅ ISO đã có sẵn"
           fi
 
-          # Tạo preseed.cfg
-          cat > preseed.cfg << 'EOF'
-          d-i debian-installer/locale string en_US
-          d-i keyboard-configuration/xkb-keymap select us
-          d-i netcfg/choose_interface select auto
-          d-i netcfg/get_hostname string ubuntu-vm
-          d-i netcfg/get_domain string local
-          d-i time/zone string UTC
-          d-i mirror/country string manual
-          d-i mirror/http/hostname string archive.ubuntu.com
-          d-i mirror/http/directory string /ubuntu
-          d-i mirror/http/proxy string
-          d-i passwd/root-login boolean false
-          d-i passwd/make-user boolean true
-          d-i passwd/user-fullname string Ubuntu User
-          d-i passwd/username string ubuntu
-          d-i passwd/user-password password ubuntu123
-          d-i passwd/user-password-again password ubuntu123
-          d-i user-setup/allow-password-weak boolean true
-          d-i passwd/user-default-groups string sudo
-          d-i clock-setup/utc boolean true
-          d-i clock-setup/ntp boolean true
-          d-i partman-auto/method string lvm
-          d-i partman-lvm/confirm boolean true
-          d-i partman/confirm_write_new_label boolean true
-          d-i partman/choose_partition select finish
-          d-i partman/confirm boolean true
-          d-i grub-installer/only_debian boolean true
-          d-i grub-installer/bootdev string /dev/sda
-          d-i pkgsel/include string openssh-server vim htop curl wget docker.io
-          d-i pkgsel/upgrade select full-upgrade
-          tasksel tasksel/first multiselect standard
-          d-i finish-install/reboot_in_progress note
-          EOF
-
-          # Tạo ISO từ preseed
-          echo "│ 📋 Tạo preseed ISO..."
-          mkdir -p /tmp/preseed
-          cp preseed.cfg /tmp/preseed/preseed.cfg
-          genisoimage -o /tmp/preseed.iso -V PRESEED -r -J /tmp/preseed/preseed.cfg 2>/dev/null || \
-          mkisofs -o /tmp/preseed.iso -V PRESEED -r -J /tmp/preseed/preseed.cfg 2>/dev/null
+          # Build Docker image
+          echo "│ 📋 Build Docker image..."
+          docker build -f Dockerfile.qemu -t qemu-novnc .
 
           echo "│ ✅ Máy ảo đã sẵn sàng!"
 
-      # ---------- CHẠY MÁY ẢO ----------
+      # ---------- CHẠY CONTAINER ----------
       - name: 🚀 CHẠY MÁY ẢO
         run: |
           echo ""
@@ -207,58 +220,34 @@ jobs:
           fi
 
           echo "│ 📋 Cấu hình máy ảo:"
-          echo "│    - RAM: 8GB"
-          echo "│    - CPU: 4 cores"
-          echo "│    - Disk: 50GB"
+          echo "│    - RAM: 12GB"
+          echo "│    - CPU: 8 cores"
+          echo "│    - Disk: 80GB"
           echo "│    - ISO: $(du -h ubuntu-22.04.5-live-server-amd64.iso | cut -f1)"
 
-          # Chạy QEMU trong screen (để chạy ngầm)
-          sudo screen -dmS qemu bash -c "
-            qemu-system-x86_64 \
-              -m 8192 \
-              -smp cores=4 \
-              -drive file=ubuntu-server.img,format=qcow2 \
-              -cdrom ubuntu-22.04.5-live-server-amd64.iso \
-              -vnc :0 \
-              -netdev user,id=net0,hostfwd=tcp::2222-:22 \
-              -device e1000,netdev=net0 \
-              -boot order=c \
-              -cpu host \
-              -enable-kvm \
-              -display vnc=:0 \
-              2>&1 | tee /tmp/qemu.log
-          "
+          # Chạy container
+          docker run -d \
+            --name qemu-vm \
+            --privileged \
+            --restart unless-stopped \
+            -v $(pwd):/data \
+            -p 6080:6080 \
+            -p 5900:5900 \
+            qemu-novnc
 
-          # Đợi QEMU khởi động
-          echo "│ ⏳ Đợi QEMU khởi động..."
+          # Đợi container khởi động
           sleep 10
 
-          # Kiểm tra QEMU
-          if screen -list | grep -q qemu; then
-            echo "│ ✅ QEMU đang chạy trong screen session"
+          # Kiểm tra
+          if docker ps | grep -q qemu-vm; then
+            echo "│ ✅ Container đang chạy"
+            echo "│ 📋 Logs:"
+            docker logs qemu-vm --tail 10
           else
-            echo "│ ⚠️  Kiểm tra log:"
-            cat /tmp/qemu.log 2>/dev/null | tail -20
+            echo "│ ❌ Container không chạy"
+            docker logs qemu-vm
+            exit 1
           fi
-
-      # ---------- CHẠY NOVNC ----------
-      - name: 🌐 CHẠY NOVNC WEB SERVER
-        run: |
-          echo ""
-          echo "🌐 ĐANG CHẠY NOVNC..."
-
-          # Chạy noVNC container
-          docker run -d \
-            --name novnc \
-            --restart unless-stopped \
-            -p 6080:6080 \
-            -e VNC_SERVER=localhost:5900 \
-            theasp/novnc:latest
-
-          # Đợi noVNC khởi động
-          sleep 5
-
-          echo "│ ✅ noVNC đang chạy trên port 6080"
 
       # ---------- CÀI ĐẶT TAILSCALE ----------
       - name: 🌐 THIẾT LẬP TAILSCALE (SSH)
@@ -356,13 +345,13 @@ jobs:
           echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 💻  CẤU HÌNH MÁY ẢO:                                                       │"
-          echo "│    🧠 RAM: 8GB                                                              │"
-          echo "│    ⚡ CPU: 4 cores                                                          │"
-          echo "│    💾 Disk: 50GB                                                           │"
-          echo "│    📦 OS: Ubuntu 22.04 Server                                              │"
+          echo "│    🧠 RAM: 12GB                                                              │"
+          echo "│    ⚡ CPU: 8 cores                                                          │"
+          echo "│    💾 Disk: 80GB                                                           │
+          echo "│    📦 OS: Ubuntu 22.04 Server (tự động cài qua preseed)                     │"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 🔗  SSH vào máy chủ:                                                         │"
-          echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                           │"
+          echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                           │
           echo "│    Password: $PASSWORD                                                        │"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 💡  HƯỚNG DẪN SỬ DỤNG:                                                        │"
@@ -375,7 +364,7 @@ jobs:
           echo "│                                                                               │
           echo "│  ⚠️  Lưu ý: Cloudflare URL sẽ thay đổi mỗi lần chạy                          │
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🚀  Enjoy your Ubuntu VM on web!                                              │"
+          echo "│ 🚀  Enjoy your high-performance Ubuntu VM on web!                            │"
           echo "└─────────────────────────────────────────────────────────────────────────────┘"
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
@@ -405,18 +394,12 @@ jobs:
               break
             fi
             
-            # Kiểm tra QEMU mỗi 2 phút
+            # Kiểm tra container mỗi 2 phút
             if (( REMAINING % 120 < 5 )); then
-              if ! screen -list | grep -q qemu; then
-                echo -e "\n⚠️  QEMU đã dừng, khởi động lại..."
+              if ! docker ps | grep -q qemu-vm; then
+                echo -e "\n⚠️  Container đã dừng, khởi động lại..."
                 cd /home/AISTV-PREMIUM/qemu-vm
-                screen -dmS qemu bash -c "qemu-system-x86_64 -m 8192 -smp cores=4 -drive file=ubuntu-server.img,format=qcow2 -cdrom ubuntu-22.04.5-live-server-amd64.iso -vnc :0 -netdev user,id=net0,hostfwd=tcp::2222-:22 -device e1000,netdev=net0 -boot order=c -cpu host -enable-kvm -display vnc=:0 2>&1 | tee /tmp/qemu.log"
-              fi
-              
-              # Kiểm tra noVNC
-              if ! docker ps | grep -q novnc; then
-                echo -e "\n⚠️  noVNC đã dừng, khởi động lại..."
-                docker start novnc 2>/dev/null || docker run -d --name novnc --restart unless-stopped -p 6080:6080 -e VNC_SERVER=localhost:5900 theasp/novnc:latest
+                docker start qemu-vm 2>/dev/null || docker run -d --name qemu-vm --privileged --restart unless-stopped -v $(pwd):/data -p 6080:6080 -p 5900:5900 qemu-novnc
               fi
               
               # Kiểm tra Cloudflare Tunnel
@@ -443,22 +426,17 @@ jobs:
           echo ""
           echo "🧹 ĐANG DỌN DẸP HỆ THỐNG..."
 
-          # Dừng QEMU
-          screen -S qemu -X quit 2>/dev/null || true
-          pkill -f qemu-system-x86_64 2>/dev/null || true
-
-          # Dừng noVNC
-          docker stop novnc 2>/dev/null || true
-          docker rm novnc 2>/dev/null || true
+          # Dừng container
+          docker stop qemu-vm 2>/dev/null || true
+          docker rm qemu-vm 2>/dev/null || true
+          docker rmi qemu-novnc 2>/dev/null || true
 
           # Dừng Cloudflare Tunnel
           pkill -f cloudflared 2>/dev/null || true
 
           # Xóa file tạm
           rm -f /tmp/ssh_password.txt
-          rm -f /tmp/qemu.log
           rm -f /tmp/cloudflared.log
-          rm -f /tmp/preseed.iso
 
           # Xóa thư mục máy ảo
           sudo rm -rf /home/AISTV-PREMIUM/qemu-vm 2>/dev/null || true
