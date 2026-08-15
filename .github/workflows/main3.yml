@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu QEMU Web Remote (Siêu Cấu Hình)
+name: 🐧 Ubuntu QEMU Web Remote (Tối Ưu)
 
 on:
   workflow_dispatch:
@@ -25,14 +25,14 @@ jobs:
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
-          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE (SUPER)\033[0m"
+          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE\033[0m"
           echo -e "\033[1;32m⚡ Powered by AI STV\033[0m"
           echo -e "\033[1;35m🕒 Thời gian: ${{ github.event.inputs.duration }}\033[0m"
           echo ""
           echo -e "\033[1;36m📊 CẤU HÌNH MÁY ẢO:\033[0m"
-          echo -e "   🧠 RAM: \033[1;33m15GB\033[0m"
-          echo -e "   💾 Disk: \033[1;33m120GB\033[0m"
-          echo -e "   ⚡ CPU: \033[1;33m64 cores\033[0m"
+          echo -e "   🧠 RAM: \033[1;33m8GB\033[0m"
+          echo -e "   💾 Disk: \033[1;33m50GB\033[0m"
+          echo -e "   ⚡ CPU: \033[1;33m4 cores\033[0m"
           echo ""
           for i in {1..10}; do
             echo -ne "\r🚀 Đang khởi tạo hệ thống... ⣾"
@@ -46,31 +46,28 @@ jobs:
           done
           echo -e "\r✅ Hệ thống đã sẵn sàng!                    "
 
-      # ---------- CÀI ĐẶT DOCKER & CÔNG CỤ CƠ BẢN ----------
-      - name: 📦 CÀI ĐẶT DOCKER VÀ CÔNG CỤ
+      # ---------- CÀI ĐẶT CÔNG CỤ ----------
+      - name: 📦 CÀI ĐẶT CÔNG CỤ
         run: |
           echo ""
-          echo "📦 CÀI ĐẶT DOCKER VÀ CÔNG CỤ..."
+          echo "📦 CÀI ĐẶT CÔNG CỤ..."
 
-          # Cập nhật và cài Docker (cách sạch)
+          # Cập nhật và cài công cụ
           sudo apt-get update -y
           sudo apt-get install -y \
-            ca-certificates \
-            curl \
-            gnupg \
-            lsb-release \
+            qemu-system-x86 \
+            qemu-utils \
             wget \
+            curl \
             htop \
             tmux \
             vim \
             net-tools \
-            qemu-system-x86 \
-            qemu-utils \
-            genisoimage
+            genisoimage \
+            docker.io \
+            screen
 
-          # Cài Docker bằng script chính thức
-          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-          sudo sh /tmp/get-docker.sh
+          # Cài Docker
           sudo systemctl enable docker
           sudo systemctl start docker
           sudo usermod -aG docker $USER
@@ -81,9 +78,7 @@ jobs:
           sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
           rm /tmp/cloudflared
 
-          # Kiểm tra
-          echo "│ ✅ Docker version: $(docker --version)"
-          echo "│ ✅ Cloudflared version: $(/usr/local/bin/cloudflared --version 2>/dev/null | head -1)"
+          echo "│ ✅ Cài đặt hoàn tất!"
 
       # ---------- TẠO USER VÀ MẬT KHẨU ----------
       - name: 👤 TẠO TÀI KHOẢN PREMIUM
@@ -102,7 +97,7 @@ jobs:
             fi
           fi
 
-          # Tạo user mới
+          # Tạo user
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
           sudo useradd -m -s /bin/bash AISTV-PREMIUM
           echo "AISTV-PREMIUM:$PASSWORD" | sudo chpasswd
@@ -117,28 +112,43 @@ jobs:
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
           echo "$PASSWORD" > /tmp/ssh_password.txt
 
-      # ---------- TẠO VÀ CHẠY QEMU SIÊU CẤU HÌNH ----------
-      - name: 🖥️ TẠO MÁY ẢO SIÊU CẤU HÌNH
+      # ---------- TẠO MÁY ẢO VÀ CHỜ ISO ----------
+      - name: 🖥️ TẠO MÁY ẢO & TẢI ISO
         run: |
           echo ""
-          echo "🖥️  ĐANG TẠO MÁY ẢO SIÊU CẤU HÌNH..."
+          echo "🖥️  ĐANG TẠO MÁY ẢO..."
 
-          # Tạo thư mục với quyền đúng
+          # Tạo thư mục
           sudo mkdir -p /home/AISTV-PREMIUM/qemu-vm
           sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/qemu-vm
           cd /home/AISTV-PREMIUM/qemu-vm
 
-          # Tạo disk image 120GB
-          echo "│ 📋 Tạo disk image 120GB (có thể mất vài phút)..."
-          qemu-img create -f qcow2 ubuntu-server.img 120G
+          # Tạo disk image 50GB
+          echo "│ 📋 Tạo disk image 50GB..."
+          qemu-img create -f qcow2 ubuntu-server.img 50G
 
-          # Tải Ubuntu Server ISO
+          # Tải Ubuntu Server ISO và CHỜ hoàn tất
           if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
-            echo "│ 📋 Tải Ubuntu Server ISO..."
-            wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
+            echo "│ 📋 Đang tải Ubuntu Server ISO (khoảng 1.5GB)..."
+            echo "│ ⏳ Vui lòng chờ, quá trình này có thể mất 2-3 phút..."
+            
+            # Tải file với progress bar
+            wget --progress=dot:giga -O ubuntu-22.04.5-live-server-amd64.iso \
+              https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
+            
+            # Kiểm tra file đã tải xong
+            if [ -f ubuntu-22.04.5-live-server-amd64.iso ]; then
+              FILE_SIZE=$(du -h ubuntu-22.04.5-live-server-amd64.iso | cut -f1)
+              echo "│ ✅ Đã tải xong ISO (Size: $FILE_SIZE)"
+            else
+              echo "│ ❌ Lỗi tải ISO"
+              exit 1
+            fi
+          else
+            echo "│ ✅ ISO đã có sẵn"
           fi
 
-          # Tạo script preseed cho tự động cài đặt
+          # Tạo preseed.cfg
           cat > preseed.cfg << 'EOF'
           d-i debian-installer/locale string en_US
           d-i keyboard-configuration/xkb-keymap select us
@@ -180,47 +190,55 @@ jobs:
           genisoimage -o /tmp/preseed.iso -V PRESEED -r -J /tmp/preseed/preseed.cfg 2>/dev/null || \
           mkisofs -o /tmp/preseed.iso -V PRESEED -r -J /tmp/preseed/preseed.cfg 2>/dev/null
 
-          echo "│ ✅ Máy ảo đã được tạo!"
+          echo "│ ✅ Máy ảo đã sẵn sàng!"
 
-      # ---------- CHẠY MÁY ẢO SIÊU CẤU HÌNH ----------
-      - name: 🚀 CHẠY MÁY ẢO SIÊU CẤU HÌNH
+      # ---------- CHẠY MÁY ẢO ----------
+      - name: 🚀 CHẠY MÁY ẢO
         run: |
           echo ""
-          echo "🚀 ĐANG CHẠY MÁY ẢO SIÊU CẤU HÌNH..."
+          echo "🚀 ĐANG CHẠY MÁY ẢO..."
 
           cd /home/AISTV-PREMIUM/qemu-vm
 
-          echo "│ 📋 Cấu hình máy ảo:"
-          echo "│    - RAM: 15GB"
-          echo "│    - CPU: 64 cores"
-          echo "│    - Disk: 120GB"
+          # Kiểm tra ISO tồn tại
+          if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
+            echo "│ ❌ Không tìm thấy ISO! Thoát..."
+            exit 1
+          fi
 
-          # Chạy QEMU với cấu hình siêu cao
-          nohup qemu-system-x86_64 \
-            -m 15360 \
-            -smp cores=64 \
-            -drive file=ubuntu-server.img,format=qcow2 \
-            -cdrom /tmp/preseed.iso \
-            -vnc :0 \
-            -netdev user,id=net0,hostfwd=tcp::2222-:22 \
-            -device e1000,netdev=net0 \
-            -boot order=c \
-            -cpu host \
-            -enable-kvm \
-            -display vnc=:0 \
-            -daemonize \
-            > /tmp/qemu.log 2>&1
+          echo "│ 📋 Cấu hình máy ảo:"
+          echo "│    - RAM: 8GB"
+          echo "│    - CPU: 4 cores"
+          echo "│    - Disk: 50GB"
+          echo "│    - ISO: $(du -h ubuntu-22.04.5-live-server-amd64.iso | cut -f1)"
+
+          # Chạy QEMU trong screen (để chạy ngầm)
+          sudo screen -dmS qemu bash -c "
+            qemu-system-x86_64 \
+              -m 8192 \
+              -smp cores=4 \
+              -drive file=ubuntu-server.img,format=qcow2 \
+              -cdrom ubuntu-22.04.5-live-server-amd64.iso \
+              -vnc :0 \
+              -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+              -device e1000,netdev=net0 \
+              -boot order=c \
+              -cpu host \
+              -enable-kvm \
+              -display vnc=:0 \
+              2>&1 | tee /tmp/qemu.log
+          "
 
           # Đợi QEMU khởi động
-          sleep 15
+          echo "│ ⏳ Đợi QEMU khởi động..."
+          sleep 10
 
           # Kiểm tra QEMU
-          if pgrep -f qemu-system-x86_64 > /dev/null; then
-            echo "│ ✅ QEMU đang chạy với cấu hình siêu cao"
-            echo "│    - PID: $(pgrep -f qemu-system-x86_64)"
+          if screen -list | grep -q qemu; then
+            echo "│ ✅ QEMU đang chạy trong screen session"
           else
-            echo "│ ❌ QEMU không khởi động được, kiểm tra log:"
-            cat /tmp/qemu.log
+            echo "│ ⚠️  Kiểm tra log:"
+            cat /tmp/qemu.log 2>/dev/null | tail -20
           fi
 
       # ---------- CHẠY NOVNC ----------
@@ -257,7 +275,7 @@ jobs:
 
           # Kết nối
           sudo tailscale up --authkey="$TAILSCALE_AUTH_KEY" \
-                            --hostname="ai-stv-qemu-super-$GITHUB_RUN_ID" \
+                            --hostname="ai-stv-qemu-$GITHUB_RUN_ID" \
                             --accept-routes --accept-dns --reset
 
           # Lấy IP
@@ -284,7 +302,7 @@ jobs:
           echo ""
           echo "🔗 ĐANG TẠO CLOUDFLARE TUNNEL..."
 
-          # Chạy cloudflared tunnel đến port 6080 (noVNC)
+          # Chạy cloudflared tunnel
           nohup /usr/local/bin/cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
 
           # Đợi tunnel khởi tạo
@@ -337,11 +355,11 @@ jobs:
           echo "│ 🕐  Bắt đầu: $START_DATE (UTC)"
           echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💻  CẤU HÌNH MÁY ẢO (SIÊU CẤP):                                           │"
-          echo "│    🧠 RAM: 15GB                                                              │"
-          echo "│    ⚡ CPU: 64 cores                                                          │"
-          echo "│    💾 Disk: 120GB                                                           │"
-          echo "│    📦 OS: Ubuntu 22.04 Server (tự động cài qua preseed)                     │"
+          echo "│ 💻  CẤU HÌNH MÁY ẢO:                                                       │"
+          echo "│    🧠 RAM: 8GB                                                              │"
+          echo "│    ⚡ CPU: 4 cores                                                          │"
+          echo "│    💾 Disk: 50GB                                                           │"
+          echo "│    📦 OS: Ubuntu 22.04 Server                                              │"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 🔗  SSH vào máy chủ:                                                         │"
           echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                           │"
@@ -357,7 +375,7 @@ jobs:
           echo "│                                                                               │
           echo "│  ⚠️  Lưu ý: Cloudflare URL sẽ thay đổi mỗi lần chạy                          │
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🚀  Enjoy your super high-performance Ubuntu VM on web!                       │"
+          echo "│ 🚀  Enjoy your Ubuntu VM on web!                                              │"
           echo "└─────────────────────────────────────────────────────────────────────────────┘"
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
@@ -374,7 +392,7 @@ jobs:
 
           echo ""
           echo "🔄 BẮT ĐẦU DUY TRÌ PHIÊN LÀM VIỆC..."
-          echo "💎 Phiên: AI STV PREMIUM (QEMU Web Super)"
+          echo "💎 Phiên: AI STV PREMIUM (QEMU Web)"
           echo "🔗 Web URL: $CLOUDFLARE_URL"
           echo "🔗 SSH: $TAILSCALE_IP"
           echo ""
@@ -389,10 +407,10 @@ jobs:
             
             # Kiểm tra QEMU mỗi 2 phút
             if (( REMAINING % 120 < 5 )); then
-              if ! pgrep -f qemu-system-x86_64 > /dev/null; then
+              if ! screen -list | grep -q qemu; then
                 echo -e "\n⚠️  QEMU đã dừng, khởi động lại..."
                 cd /home/AISTV-PREMIUM/qemu-vm
-                nohup qemu-system-x86_64 -m 15360 -smp cores=64 -drive file=ubuntu-server.img,format=qcow2 -vnc :0 -netdev user,id=net0,hostfwd=tcp::2222-:22 -device e1000,netdev=net0 -boot order=c -cpu host -enable-kvm -display vnc=:0 -daemonize > /tmp/qemu.log 2>&1 &
+                screen -dmS qemu bash -c "qemu-system-x86_64 -m 8192 -smp cores=4 -drive file=ubuntu-server.img,format=qcow2 -cdrom ubuntu-22.04.5-live-server-amd64.iso -vnc :0 -netdev user,id=net0,hostfwd=tcp::2222-:22 -device e1000,netdev=net0 -boot order=c -cpu host -enable-kvm -display vnc=:0 2>&1 | tee /tmp/qemu.log"
               fi
               
               # Kiểm tra noVNC
@@ -426,6 +444,7 @@ jobs:
           echo "🧹 ĐANG DỌN DẸP HỆ THỐNG..."
 
           # Dừng QEMU
+          screen -S qemu -X quit 2>/dev/null || true
           pkill -f qemu-system-x86_64 2>/dev/null || true
 
           # Dừng noVNC
