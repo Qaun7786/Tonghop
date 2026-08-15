@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu SSH Server STV PREMIUM
+name: 🐧 Ubuntu QEMU Web Remote (Cloudflare Tunnel)
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
           - '12h'
 
 jobs:
-  Ubuntu-SSH-Setup:
+  Ubuntu-QEMU-Web:
     runs-on: ubuntu-latest
     timeout-minutes: 780
 
@@ -25,7 +25,7 @@ jobs:
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
-          echo -e "\033[1;33m🐧 AI STV PREMIUM UBUNTU SSH SERVER\033[0m"
+          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE\033[0m"
           echo -e "\033[1;32m⚡ Powered by AI STV\033[0m"
           echo -e "\033[1;35m🕒 Thời gian: ${{ github.event.inputs.duration }}\033[0m"
           echo ""
@@ -41,34 +41,41 @@ jobs:
           done
           echo -e "\r✅ Hệ thống đã sẵn sàng!                    "
 
-      # ---------- CÀI ĐẶT SSH SERVER ----------
-      - name: 🔧 CÀI ĐẶT SSH SERVER
+      # ---------- CÀI ĐẶT CÔNG CỤ ----------
+      - name: 📦 CÀI ĐẶT CÔNG CỤ
         run: |
           echo ""
-          echo "🔧 ĐANG CÀI ĐẶT SSH SERVER..."
+          echo "📦 CÀI ĐẶT CÔNG CỤ..."
 
-          # Cài đặt SSH server
+          # Cập nhật hệ thống
           sudo apt update -y
-          sudo apt install -y openssh-server sudo curl wget git htop nano vim tmux
+          
+          # Cài đặt các công cụ cần thiết
+          sudo apt install -y \
+            qemu-system-x86 \
+            qemu-utils \
+            wget \
+            curl \
+            docker.io \
+            docker-compose \
+            net-tools \
+            htop \
+            tmux \
+            vim \
+            unzip
 
-          # Cấu hình SSH
-          sudo sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config
-          sudo sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config
-          sudo sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config
+          # Cài cloudflared
+          curl -L --output /tmp/cloudflared.deb \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          rm /tmp/cloudflared.deb
 
-          # Cho phép empty password (cho phép login không cần mật khẩu - TẠM THỜI)
-          sudo sed -i 's/#PermitEmptyPasswords no/PermitEmptyPasswords yes/' /etc/ssh/sshd_config
+          # Kiểm tra
+          cloudflared --version
 
-          # Restart SSH
-          sudo systemctl enable ssh
-          sudo systemctl restart ssh
+          echo "✅ Cài đặt công cụ hoàn tất!"
 
-          # Mở port 22 trên firewall
-          sudo ufw allow 22/tcp || true
-
-          echo "✅ SSH Server đã được cài đặt!"
-
-      # ---------- TẠO USER PREMIUM ----------
+      # ---------- TẠO USER VÀ MẬT KHẨU ----------
       - name: 👤 TẠO TÀI KHOẢN PREMIUM
         run: |
           echo ""
@@ -96,11 +103,6 @@ jobs:
           sudo usermod -aG sudo AISTV-PREMIUM
           echo "AISTV-PREMIUM ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/AISTV-PREMIUM
 
-          # Tạo thư mục .ssh cho user
-          sudo mkdir -p /home/AISTV-PREMIUM/.ssh
-          sudo chmod 700 /home/AISTV-PREMIUM/.ssh
-          sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/.ssh
-
           echo "│ ✅ Tạo user AISTV-PREMIUM thành công"
           echo "SSH_USER=AISTV-PREMIUM" >> $GITHUB_ENV
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
@@ -108,54 +110,131 @@ jobs:
 
           echo "✅ Tài khoản: AISTV-PREMIUM đã sẵn sàng"
 
-      # ---------- CÀI ĐẶT CÔNG CỤ HỮU ÍCH ----------
-      - name: 📦 CÀI ĐẶT CÔNG CỤ
+      # ---------- TẠO MÁY ẢO UBUNTU ----------
+      - name: 🖥️ TẠO MÁY ẢO UBUNTU
         run: |
           echo ""
-          echo "📦 CÀI ĐẶT CÔNG CỤ HỮU ÍCH..."
+          echo "🖥️  ĐANG TẠO MÁY ẢO UBUNTU..."
 
-          # Cài đặt các công cụ phổ biến
-          sudo apt install -y \
-            python3 python3-pip python3-venv \
-            build-essential \
-            curl wget git \
-            htop neofetch \
-            tmux screen \
-            vim nano \
-            net-tools \
-            dnsutils \
-            unzip zip \
-            ca-certificates \
-            gnupg \
-            lsb-release
+          # Tạo thư mục cho máy ảo
+          mkdir -p /home/AISTV-PREMIUM/qemu-vm
+          cd /home/AISTV-PREMIUM/qemu-vm
 
-          # Cài Docker (tùy chọn)
-          curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-          sudo sh /tmp/get-docker.sh 2>/dev/null || true
-          sudo usermod -aG docker AISTV-PREMIUM 2>/dev/null || true
+          # Tạo disk image (10GB)
+          echo "│ 📋 Tạo disk image 10GB..."
+          qemu-img create -f qcow2 ubuntu-server.img 10G
 
-          # Cài Node.js (tùy chọn)
-          curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - 2>/dev/null || true
-          sudo apt install -y nodejs 2>/dev/null || true
+          # Tải Ubuntu Server ISO (nếu chưa có)
+          if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
+            echo "│ 📋 Tải Ubuntu Server ISO..."
+            wget -q https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
+          fi
 
-          echo "✅ Cài đặt công cụ hoàn tất!"
+          # Tạo script tự động cài đặt (preseed) để cài tự động
+          cat > preseed.cfg << 'EOF'
+          d-i debian-installer/locale string en_US
+          d-i keyboard-configuration/xkb-keymap select us
+          d-i netcfg/choose_interface select auto
+          d-i netcfg/get_hostname string ubuntu-vm
+          d-i netcfg/get_domain string local
+          d-i time/zone string UTC
+          d-i mirror/country string manual
+          d-i mirror/http/hostname string archive.ubuntu.com
+          d-i mirror/http/directory string /ubuntu
+          d-i mirror/http/proxy string
+          d-i passwd/root-login boolean false
+          d-i passwd/make-user boolean true
+          d-i passwd/user-fullname string Ubuntu User
+          d-i passwd/username string ubuntu
+          d-i passwd/user-password password ubuntu123
+          d-i passwd/user-password-again password ubuntu123
+          d-i user-setup/allow-password-weak boolean true
+          d-i passwd/user-default-groups string sudo
+          d-i clock-setup/utc boolean true
+          d-i clock-setup/ntp boolean true
+          d-i partman-auto/method string lvm
+          d-i partman-lvm/confirm boolean true
+          d-i partman/confirm_write_new_label boolean true
+          d-i partman/choose_partition select finish
+          d-i partman/confirm boolean true
+          d-i grub-installer/only_debian boolean true
+          d-i grub-installer/bootdev string /dev/sda
+          d-i pkgsel/include string openssh-server vim htop curl wget
+          d-i pkgsel/upgrade select full-upgrade
+          tasksel tasksel/first multiselect standard
+          d-i finish-install/reboot_in_progress note
+          EOF
 
-      # ---------- CẤU HÌNH TAILSCALE ----------
-      - name: 🌐 THIẾT LẬP MẠNG PREMIUM
+          echo "│ ✅ Máy ảo đã được tạo!"
+
+      # ---------- CHẠY MÁY ẢO VỚI VNC ----------
+      - name: 🚀 CHẠY MÁY ẢO
+        run: |
+          echo ""
+          echo "🚀 ĐANG CHẠY MÁY ẢO..."
+
+          cd /home/AISTV-PREMIUM/qemu-vm
+
+          # Chạy QEMU với VNC trên port 5900
+          echo "│ 📋 Khởi động QEMU với VNC..."
+          
+          # Kiểm tra nếu chưa có disk bootable thì dùng ISO
+          if [ ! -f ubuntu-server.img ]; then
+            echo "│ ⚠️  Không tìm thấy disk image, tạo mới..."
+            qemu-img create -f qcow2 ubuntu-server.img 10G
+          fi
+
+          # Chạy QEMU trong background
+          nohup qemu-system-x86_64 \
+            -m 2048 \
+            -smp cores=2 \
+            -drive file=ubuntu-server.img,format=qcow2 \
+            -cdrom ubuntu-22.04.5-live-server-amd64.iso \
+            -vnc :0 \
+            -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+            -device e1000,netdev=net0 \
+            -boot order=c \
+            > /tmp/qemu.log 2>&1 &
+
+          # Đợi QEMU khởi động
+          sleep 10
+
+          echo "│ ✅ QEMU đang chạy với VNC trên port 5900"
+
+      # ---------- CHẠY NOVNC ----------
+      - name: 🌐 CHẠY NOVNC WEB SERVER
+        run: |
+          echo ""
+          echo "🌐 ĐANG CHẠY NOVNC..."
+
+          # Chạy noVNC container
+          docker run -d \
+            --name novnc \
+            -p 6080:6080 \
+            -e VNC_SERVER=localhost:5900 \
+            theasp/novnc:latest
+
+          # Đợi noVNC khởi động
+          sleep 5
+
+          echo "│ ✅ noVNC đang chạy trên port 6080"
+
+      # ---------- CÀI ĐẶT TAILSCALE ----------
+      - name: 🌐 THIẾT LẬP TAILSCALE (SSH)
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
           echo ""
-          echo "🌐 ĐANG THIẾT LẬP KẾT NỐI MẠNG"
+          echo "🌐 ĐANG THIẾT LẬP TAILSCALE..."
 
           # Cài Tailscale
           if ! command -v tailscale &>/dev/null; then
             curl -fsSL https://tailscale.com/install.sh | sh
           fi
 
-          # Kết nối Tailscale
+          # Kết nối
           sudo tailscale up --authkey="$TAILSCALE_AUTH_KEY" \
-                            --hostname="ai-stv-ubuntu-$GITHUB_RUN_ID" \
+                            --hostname="ai-stv-qemu-$GITHUB_RUN_ID" \
                             --accept-routes --accept-dns --reset
 
           # Lấy IP
@@ -176,10 +255,39 @@ jobs:
             echo "TAILSCALE_IP=localhost" >> $GITHUB_ENV
           fi
 
+      # ---------- TẠO CLOUDFLARE TUNNEL ----------
+      - name: 🔗 TẠO CLOUDFLARE QUICK TUNNEL
+        run: |
+          echo ""
+          echo "🔗 ĐANG TẠO CLOUDFLARE TUNNEL..."
+
+          # Chạy cloudflared tunnel đến port 6080 (noVNC)
+          # Quick tunnel sẽ tạo URL ngẫu nhiên dạng *.trycloudflare.com
+          nohup cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
+
+          # Đợi tunnel khởi tạo
+          sleep 10
+
+          # Lấy URL từ log
+          TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1)
+
+          if [ -n "$TUNNEL_URL" ]; then
+            echo "✅ Cloudflare Tunnel đã sẵn sàng!"
+            echo "CLOUDFLARE_URL=$TUNNEL_URL" >> $GITHUB_ENV
+          else
+            echo "⚠️  Không thể lấy URL tunnel, kiểm tra log:"
+            cat /tmp/cloudflared.log
+          fi
+
       # ---------- HIỂN THỊ THÔNG TIN ----------
       - name: 🎉 THÔNG TIN KẾT NỐI
         run: |
           PASSWORD=$(cat /tmp/ssh_password.txt 2>/dev/null || echo "Không thể đọc mật khẩu")
+          CF_URL="${{ env.CLOUDFLARE_URL }}"
+          
+          if [ -z "$CF_URL" ]; then
+            CF_URL="Đang khởi tạo, xem log bên dưới"
+          fi
 
           DURATION_INPUT="${{ github.event.inputs.duration }}"
           case "$DURATION_INPUT" in
@@ -196,43 +304,31 @@ jobs:
           START_DATE=$(date -u -d "@$START_EPOCH" "+%Y-%m-%d %H:%M:%S")
           END_DATE=$(date -u -d "@$END_EPOCH" "+%Y-%m-%d %H:%M:%S")
 
-          # Lấy thông tin hệ thống
-          CPU_CORES=$(nproc)
-          RAM_TOTAL=$(free -h | awk '/^Mem:/ {print $2}')
-          DISK_TOTAL=$(df -h / | awk 'NR==2 {print $2}')
-
           echo ""
           echo "┌─────────────────────────────────────────────────────────────────────────┐"
-          echo "│                    🎉 SSH KẾT NỐI THÀNH CÔNG!                            │"
+          echo "│                    🎉 KẾT NỐI THÀNH CÔNG!                               │"
           echo "├─────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🌐  Địa chỉ IP: $TAILSCALE_IP"
-          echo "│ 👤  Tài khoản: AISTV-PREMIUM"
-          echo "│ 🔐  Mật khẩu: $PASSWORD"
+          echo "│ 🌐  Web URL: $CF_URL"
+          echo "│ 👤  VM User: ubuntu"
+          echo "│ 🔐  VM Password: ubuntu123"
           echo "│ ⏰  Thời lượng: $DISPLAY_TIME"
           echo "│ 🕐  Bắt đầu: $START_DATE (UTC)"
           echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
           echo "├─────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💻  THÔNG TIN HỆ THỐNG:                                                │"
-          echo "│    - CPU Cores: $CPU_CORES"
-          echo "│    - RAM: $RAM_TOTAL"
-          echo "│    - Disk: $DISK_TOTAL"
-          echo "├─────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💡  HƯỚNG DẪN KẾT NỐI:                                                  │"
-          echo "│                                                                         │"
-          echo "│  SSH (từ terminal):                                                     │"
+          echo "│ 🔗  SSH vào máy chủ:                                                   │"
           echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                     │"
           echo "│    Password: $PASSWORD                                                  │"
+          echo "├─────────────────────────────────────────────────────────────────────────┤"
+          echo "│ 💡  HƯỚNG DẪN SỬ DỤNG:                                                  │"
           echo "│                                                                         │"
-          echo "│  SCP (copy file):                                                       │"
-          echo "│    scp file.txt AISTV-PREMIUM@$TAILSCALE_IP:/home/AISTV-PREMIUM/      │"
+          echo "│  1. Truy cập URL Cloudflare (dòng trên cùng)                           │"
+          echo "│  2. Trang noVNC sẽ hiển thị màn hình máy ảo Ubuntu                     │"
+          echo "│  3. Đăng nhập: username 'ubuntu', password 'ubuntu123'                 │"
+          echo "│  4. Máy ảo có: 2GB RAM, 2 CPU cores, 10GB disk                        │"
+          echo "│                                                                         │"
+          echo "│  ⚠️  Lưu ý: Cloudflare URL sẽ thay đổi mỗi lần chạy                    │"
           echo "├─────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 📦  CÔNG CỤ ĐÃ CÀI ĐẶT:                                                │"
-          echo "│    - Docker, Node.js, Python3, pip                                     │"
-          echo "│    - git, curl, wget, htop, tmux, vim, nano                           │"
-          echo "├─────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🚀  Chạy AI model trên máy này:                                         │"
-          echo "│    ollama run llama3.2                                                 │"
-          echo "│    hoặc dùng Python với transformers                                   │"
+          echo "│ 🚀  Enjoy your web-based Ubuntu VM!                                     │"
           echo "└─────────────────────────────────────────────────────────────────────────┘"
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
@@ -249,11 +345,9 @@ jobs:
 
           echo ""
           echo "🔄 BẮT ĐẦU DUY TRÌ PHIÊN LÀM VIỆC..."
-          echo "💎 Phiên: AI STV PREMIUM (Ubuntu SSH)"
-          echo "🔗 Kết nối SSH: $TAILSCALE_IP:22"
-          echo ""
-          echo "📌 Lệnh kết nối: ssh AISTV-PREMIUM@$TAILSCALE_IP"
-          echo "🔑 Password: $(cat /tmp/ssh_password.txt)"
+          echo "💎 Phiên: AI STV PREMIUM (QEMU Web)"
+          echo "🔗 Web URL: $CLOUDFLARE_URL"
+          echo "🔗 SSH: $TAILSCALE_IP"
           echo ""
 
           while true; do
@@ -264,11 +358,24 @@ jobs:
               break
             fi
             
-            # Kiểm tra SSH mỗi 5 phút
+            # Kiểm tra QEMU mỗi 5 phút
             if (( REMAINING % 300 < 5 )); then
-              if ! systemctl is-active --quiet ssh; then
-                echo -e "\n⚠️  SSH đã dừng, khởi động lại..."
-                sudo systemctl restart ssh
+              if ! pgrep -f qemu-system-x86_64 > /dev/null; then
+                echo -e "\n⚠️  QEMU đã dừng, khởi động lại..."
+                cd /home/AISTV-PREMIUM/qemu-vm
+                nohup qemu-system-x86_64 -m 2048 -smp cores=2 -drive file=ubuntu-server.img,format=qcow2 -vnc :0 -netdev user,id=net0,hostfwd=tcp::2222-:22 -device e1000,netdev=net0 -boot order=c > /tmp/qemu.log 2>&1 &
+              fi
+              
+              # Kiểm tra noVNC
+              if ! docker ps | grep -q novnc; then
+                echo -e "\n⚠️  noVNC đã dừng, khởi động lại..."
+                docker start novnc 2>/dev/null || docker run -d --name novnc -p 6080:6080 -e VNC_SERVER=localhost:5900 theasp/novnc:latest
+              fi
+              
+              # Kiểm tra Cloudflare Tunnel
+              if ! pgrep -f cloudflared > /dev/null; then
+                echo -e "\n⚠️  Cloudflare Tunnel đã dừng, khởi động lại..."
+                nohup cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
               fi
             fi
             
@@ -289,8 +396,20 @@ jobs:
           echo ""
           echo "🧹 ĐANG DỌN DẸP HỆ THỐNG..."
 
-          # Xóa file mật khẩu
+          # Dừng QEMU
+          pkill -f qemu-system-x86_64 2>/dev/null || true
+
+          # Dừng noVNC
+          docker stop novnc 2>/dev/null || true
+          docker rm novnc 2>/dev/null || true
+
+          # Dừng Cloudflare Tunnel
+          pkill -f cloudflared 2>/dev/null || true
+
+          # Xóa file tạm
           rm -f /tmp/ssh_password.txt
+          rm -f /tmp/qemu.log
+          rm -f /tmp/cloudflared.log
 
           # Xóa user
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
