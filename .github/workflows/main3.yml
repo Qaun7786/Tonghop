@@ -56,7 +56,7 @@ jobs:
           sudo apt-get remove -y containerd.io 2>/dev/null || true
           sudo apt-get remove -y containerd 2>/dev/null || true
           
-          # Cài Docker bằng script chính thức (không dùng apt)
+          # Cài Docker bằng script chính thức
           curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
           sudo sh /tmp/get-docker.sh
           sudo systemctl enable docker
@@ -73,7 +73,7 @@ jobs:
           echo ""
           echo "📦 CÀI ĐẶT CLOUDFLARED..."
 
-          # Cài Cloudflared bằng wget (không dùng apt)
+          # Cài Cloudflared bằng wget
           wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /tmp/cloudflared
           sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
           rm /tmp/cloudflared
@@ -113,7 +113,7 @@ jobs:
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
           echo "$PASSWORD" > /tmp/ssh_password.txt
 
-      # ---------- TẠO MÁY ẢO VÀ TẢI ISO ----------
+      # ---------- TẠO MÁY ẢO ----------
       - name: 🖥️ TẠO MÁY ẢO
         run: |
           echo ""
@@ -123,6 +123,18 @@ jobs:
           sudo mkdir -p /home/AISTV-PREMIUM/qemu-vm
           sudo chown -R AISTV-PREMIUM:AISTV-PREMIUM /home/AISTV-PREMIUM/qemu-vm
           cd /home/AISTV-PREMIUM/qemu-vm
+
+          # Tạo disk image 80GB (dùng dd để tạo file rỗng)
+          echo "│ 📋 Tạo disk image 80GB (có thể mất vài phút)..."
+          dd if=/dev/zero of=ubuntu-server.img bs=1M count=81920 status=progress
+
+          # Tải Ubuntu ISO (nếu chưa có)
+          if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
+            echo "│ 📋 Đang tải Ubuntu Server ISO (khoảng 1.5GB)..."
+            wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
+          else
+            echo "│ ✅ ISO đã có sẵn"
+          fi
 
           # Tạo Dockerfile
           cat > Dockerfile.qemu << 'EOF'
@@ -142,6 +154,8 @@ jobs:
                 git \
                 supervisor \
                 netcat-openbsd \
+                xvfb \
+                x11vnc \
                 && rm -rf /var/lib/apt/lists/*
           
           # Clone noVNC
@@ -149,55 +163,31 @@ jobs:
               git clone https://github.com/novnc/websockify /opt/novnc/utils/websockify && \
               pip3 install numpy
           
-          COPY start.sh /start.sh
-          RUN chmod +x /start.sh
+          # Tạo script start
+          RUN echo '#!/bin/bash\n\
+          echo "🚀 Starting QEMU with VNC..."\n\
+          sleep 5\n\
+          qemu-system-x86_64 \\\n\
+            -m 12288 \\\n\
+            -smp cores=8 \\\n\
+            -drive file=/data/ubuntu-server.img,format=qcow2 \\\n\
+            -cdrom /data/ubuntu-22.04.5-live-server-amd64.iso \\\n\
+            -vnc :0 \\\n\
+            -netdev user,id=net0,hostfwd=tcp::2222-:22 \\\n\
+            -device e1000,netdev=net0 \\\n\
+            -boot order=c \\\n\
+            -cpu host \\\n\
+            -enable-kvm \\\n\
+            -display vnc=:0 \\\n\
+            -daemonize\n\
+          echo "✅ QEMU started!"\n\
+          cd /opt/novnc && ./utils/novnc_proxy --vnc localhost:5900 --listen 6080\n\
+          ' > /start.sh && chmod +x /start.sh
           
           EXPOSE 5900 6080
           
           CMD ["/start.sh"]
           EOF
-
-          # Tạo script start
-          cat > start.sh << 'EOF'
-          #!/bin/bash
-          
-          echo "🚀 Starting QEMU with VNC..."
-          
-          # Chờ QEMU ready
-          sleep 5
-          
-          # Chạy QEMU
-          qemu-system-x86_64 \
-            -m 12288 \
-            -smp cores=8 \
-            -drive file=/data/ubuntu-server.img,format=qcow2 \
-            -cdrom /data/ubuntu-22.04.5-live-server-amd64.iso \
-            -vnc :0 \
-            -netdev user,id=net0,hostfwd=tcp::2222-:22 \
-            -device e1000,netdev=net0 \
-            -boot order=c \
-            -cpu host \
-            -enable-kvm \
-            -display vnc=:0 \
-            -daemonize
-          
-          echo "✅ QEMU started!"
-          
-          # Chạy noVNC
-          cd /opt/novnc && ./utils/novnc_proxy --vnc localhost:5900 --listen 6080
-          EOF
-
-          # Tạo disk image 80GB
-          echo "│ 📋 Tạo disk image 80GB (có thể mất vài phút)..."
-          docker run --rm -v $(pwd):/data alpine/qemu qemu-img create -f qcow2 /data/ubuntu-server.img 80G
-
-          # Tải Ubuntu ISO (nếu chưa có)
-          if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
-            echo "│ 📋 Đang tải Ubuntu Server ISO (khoảng 1.5GB)..."
-            wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
-          else
-            echo "│ ✅ ISO đã có sẵn"
-          fi
 
           # Build Docker image
           echo "│ 📋 Build Docker image..."
@@ -241,11 +231,9 @@ jobs:
           # Kiểm tra
           if docker ps | grep -q qemu-vm; then
             echo "│ ✅ Container đang chạy"
-            echo "│ 📋 Logs:"
-            docker logs qemu-vm --tail 10
           else
             echo "│ ❌ Container không chạy"
-            docker logs qemu-vm
+            docker logs qemu-vm --tail 20
             exit 1
           fi
 
@@ -345,16 +333,16 @@ jobs:
           echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 💻  CẤU HÌNH MÁY ẢO:                                                       │"
-          echo "│    🧠 RAM: 12GB                                                              │"
-          echo "│    ⚡ CPU: 8 cores                                                          │"
+          echo "│    🧠 RAM: 12GB                                                              │
+          echo "│    ⚡ CPU: 8 cores                                                          │
           echo "│    💾 Disk: 80GB                                                           │
-          echo "│    📦 OS: Ubuntu 22.04 Server (tự động cài qua preseed)                     │"
+          echo "│    📦 OS: Ubuntu 22.04 Server (tự động cài)                                 │
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🔗  SSH vào máy chủ:                                                         │"
+          echo "│ 🔗  SSH vào máy chủ:                                                         │
           echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                           │
-          echo "│    Password: $PASSWORD                                                        │"
+          echo "│    Password: $PASSWORD                                                        │
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💡  HƯỚNG DẪN SỬ DỤNG:                                                        │"
+          echo "│ 💡  HƯỚNG DẪN SỬ DỤNG:                                                        │
           echo "│                                                                               │
           echo "│  1. Truy cập URL Cloudflare (dòng trên cùng)                                 │
           echo "│  2. Trang noVNC sẽ hiển thị màn hình máy ảo Ubuntu                           │
@@ -364,7 +352,7 @@ jobs:
           echo "│                                                                               │
           echo "│  ⚠️  Lưu ý: Cloudflare URL sẽ thay đổi mỗi lần chạy                          │
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🚀  Enjoy your high-performance Ubuntu VM on web!                            │"
+          echo "│ 🚀  Enjoy your high-performance Ubuntu VM on web!                            │
           echo "└─────────────────────────────────────────────────────────────────────────────┘"
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
