@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu QEMU Web Remote (Không tạo disk)
+name: 🐧 Ubuntu QEMU Web Remote
 
 on:
   workflow_dispatch:
@@ -25,13 +25,14 @@ jobs:
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
-          echo -e "\033[1;33m🐧 AI STV PREMIUM - QEMU WEB REMOTE\033[0m"
-          echo -e "\033[1;32m⚡ Powered by AI STV\033[0m"
-          echo -e "\033[1;35m🕒 Thời gian: ${{ github.event.inputs.duration }}\033[0m"
+          echo "🐧 AI STV PREMIUM - QEMU WEB REMOTE"
+          echo "⚡ Powered by AI STV"
+          echo "🕒 Thời gian: ${{ github.event.inputs.duration }}"
           echo ""
-          echo -e "\033[1;36m📊 CẤU HÌNH MÁY ẢO:\033[0m"
-          echo -e "   🧠 RAM: \033[1;33m12GB\033[0m"
-          echo -e "   ⚡ CPU: \033[1;33m8 cores\033[0m"
+          echo "📊 CẤU HÌNH MÁY ẢO:"
+          echo "   RAM: 12GB"
+          echo "   CPU: 8 cores"
+          echo "   Disk: 10GB"
           echo ""
 
       # ---------- CÀI ĐẶT DOCKER ----------
@@ -70,7 +71,7 @@ jobs:
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
           echo "$PASSWORD" > /tmp/ssh_password.txt
 
-      # ---------- TẠO MÁY ẢO (Không tạo disk) ----------
+      # ---------- TẠO MÁY ẢO ----------
       - name: 🖥️ TẠO MÁY ẢO
         run: |
           echo ""
@@ -79,12 +80,12 @@ jobs:
           mkdir -p /home/runner/qemu-vm
           cd /home/runner/qemu-vm
 
-          # Tải ISO (nếu chưa có)
+          # Tải ISO
           if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
-            echo "│ 📋 Đang tải Ubuntu ISO (1.5GB)..."
+            echo "📋 Đang tải Ubuntu ISO (1.5GB)..."
             wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
           else
-            echo "│ ✅ ISO đã có sẵn"
+            echo "✅ ISO đã có sẵn"
           fi
 
           # Tạo Dockerfile
@@ -113,19 +114,19 @@ jobs:
           CMD ["/start.sh"]
           EOF
 
-          # Tạo start.sh (tạo disk ngay trong container)
+          # Tạo start.sh
           cat > start.sh << 'EOF'
           #!/bin/bash
           
-          echo "🚀 Starting QEMU with VNC..."
+          echo "Starting QEMU with VNC..."
           
-          # Tạo disk image nếu chưa có (10GB)
+          # Tạo disk image nếu chưa có
           if [ ! -f /data/ubuntu-server.img ]; then
-            echo "📋 Creating disk image 10GB..."
+            echo "Creating disk image 10GB..."
             qemu-img create -f qcow2 /data/ubuntu-server.img 10G
           fi
           
-          # Chạy QEMU với VNC
+          # Chạy QEMU
           qemu-system-x86_64 \
             -m 12288 \
             -smp cores=8 \
@@ -141,16 +142,16 @@ jobs:
             -daemonize
           
           sleep 10
-          echo "✅ QEMU started!"
+          echo "QEMU started!"
           
           # Chạy noVNC
-          echo "🚀 Starting noVNC on port 6080..."
+          echo "Starting noVNC on port 6080..."
           cd /opt/novnc
           ./utils/novnc_proxy --vnc localhost:5900 --listen 6080
           EOF
 
           # Build Docker
-          echo "│ 📋 Build Docker image..."
+          echo "Build Docker image..."
           docker build -t qemu-novnc .
 
       # ---------- CHẠY CONTAINER ----------
@@ -176,15 +177,15 @@ jobs:
             --add-host=localhost:127.0.0.1 \
             qemu-novnc
 
-          echo "│ ⏳ Đợi container khởi động..."
+          echo "Đợi container khởi động..."
           sleep 15
 
           # Kiểm tra
           if docker ps | grep -q qemu-vm; then
-            echo "│ ✅ Container đang chạy"
+            echo "✅ Container đang chạy"
             docker logs qemu-vm --tail 10
           else
-            echo "│ ❌ Container không chạy"
+            echo "❌ Container không chạy"
             docker logs qemu-vm
             exit 1
           fi
@@ -225,10 +226,10 @@ jobs:
           sleep 15
           TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1)
           if [ -n "$TUNNEL_URL" ]; then
-            echo "✅ Cloudflare Tunnel đã sẵn sàng!"
+            echo "✅ Cloudflare Tunnel: $TUNNEL_URL"
             echo "CLOUDFLARE_URL=$TUNNEL_URL" >> $GITHUB_ENV
           else
-            echo "⚠️  Không thể lấy URL tunnel"
+            echo "⚠️ Không thể lấy URL tunnel"
             cat /tmp/cloudflared.log | tail -20
           fi
 
@@ -237,48 +238,33 @@ jobs:
         run: |
           PASSWORD=$(cat /tmp/ssh_password.txt 2>/dev/null || echo "AISTV2024")
           CF_URL="${{ env.CLOUDFLARE_URL }}"
+          TAILSCALE_IP="${{ env.TAILSCALE_IP }}"
+          
           if [ -z "$CF_URL" ]; then
-            CF_URL="Đang khởi tạo, xem log bên dưới"
+            CF_URL="Đang khởi tạo"
           fi
-          DURATION_INPUT="${{ github.event.inputs.duration }}"
-          case "$DURATION_INPUT" in
-            "1h")   TOTAL_MINUTES=60; DISPLAY_TIME="1 giờ" ;;
-            "3h")   TOTAL_MINUTES=180; DISPLAY_TIME="3 giờ" ;;
-            "5h40m") TOTAL_MINUTES=340; DISPLAY_TIME="5 giờ 40 phút" ;;
-            "10h")  TOTAL_MINUTES=600; DISPLAY_TIME="10 giờ" ;;
-            "12h")  TOTAL_MINUTES=720; DISPLAY_TIME="12 giờ" ;;
-            *)      TOTAL_MINUTES=340; DISPLAY_TIME="5 giờ 40 phút (mặc định)" ;;
-          esac
-          START_EPOCH=$(date -u "+%s")
-          END_EPOCH=$((START_EPOCH + TOTAL_MINUTES * 60))
-          START_DATE=$(date -u -d "@$START_EPOCH" "+%Y-%m-%d %H:%M:%S")
-          END_DATE=$(date -u -d "@$END_EPOCH" "+%Y-%m-%d %H:%M:%S")
+          if [ -z "$TAILSCALE_IP" ]; then
+            TAILSCALE_IP="localhost"
+          fi
+          
           echo ""
           echo "┌─────────────────────────────────────────────────────────────────────────────┐"
-          echo "│                    🎉 KẾT NỐI THÀNH CÔNG!                                     │"
+          echo "│                    KET NOI THANH CONG                                     │"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🌐  Web URL: $CF_URL"
-          echo "│ 👤  VM User: ubuntu"
-          echo "│ 🔐  VM Password: ubuntu123"
-          echo "│ ⏰  Thời lượng: $DISPLAY_TIME"
-          echo "│ 🕐  Bắt đầu: $START_DATE (UTC)"
-          echo "│ 🕐  Kết thúc: $END_DATE (UTC)"
+          echo "│ Web URL: $CF_URL"
+          echo "│ VM User: ubuntu"
+          echo "│ VM Password: ubuntu123"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💻  CẤU HÌNH MÁY ẢO:                                                       │"
-          echo "│    🧠 RAM: 12GB                                                              │
-          echo "│    ⚡ CPU: 8 cores                                                          │
-          echo "│    💾 Disk: 10GB (tạo tự động khi chạy)                                     │
+          echo "│ SSH vao may chu:                                                           │"
+          echo "│ ssh AISTV-PREMIUM@$TAILSCALE_IP"
+          echo "│ Password: $PASSWORD"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🔗  SSH vào máy chủ:                                                         │
-          echo "│    ssh AISTV-PREMIUM@$TAILSCALE_IP                                           │
-          echo "│    Password: $PASSWORD                                                        │
-          echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 💡  HƯỚNG DẪN:                                                             │
-          echo "│   1. Truy cập URL Cloudflare                                                 │
-          echo "│   2. Click 'Connect' trong noVNC                                            │
-          echo "│   3. Đăng nhập VM: ubuntu / ubuntu123                                        │
-          echo "│   4. Đợi 3-5 phút để máy ảo cài đặt                                         │
+          echo "│ HUONG DAN:                                                                 │"
+          echo "│ 1. Truy cap URL Cloudflare"
+          echo "│ 2. Click Connect trong noVNC"
+          echo "│ 3. Dang nhap VM: ubuntu / ubuntu123"
           echo "└─────────────────────────────────────────────────────────────────────────────┘"
+          
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
 
       # ---------- DUY TRÌ PHIÊN ----------
@@ -287,45 +273,54 @@ jobs:
           if [ -z "$TOTAL_MINUTES" ]; then
             TOTAL_MINUTES=340
           fi
+          
           START_EPOCH=$(date -u "+%s")
           END_EPOCH=$((START_EPOCH + TOTAL_MINUTES * 60))
+          
           echo ""
-          echo "🔄 BẮT ĐẦU DUY TRÌ PHIÊN LÀM VIỆC..."
-          echo "💎 Phiên: AI STV PREMIUM"
-          echo "🔗 Web URL: $CLOUDFLARE_URL"
+          echo "DUY TRI PHIEN LAM VIEC..."
+          echo "Web URL: $CLOUDFLARE_URL"
           echo ""
+          
           while true; do
             NOW=$(date -u "+%s")
             REMAINING=$((END_EPOCH - NOW))
+            
             if [ $REMAINING -le 0 ]; then
               break
             fi
+            
             if (( REMAINING % 120 < 5 )); then
               if ! docker ps | grep -q qemu-vm; then
-                echo -e "\n⚠️  Container đã dừng, khởi động lại..."
+                echo ""
+                echo "Container da dung, khoi dong lai..."
                 cd /home/runner/qemu-vm
                 docker start qemu-vm 2>/dev/null || docker run -d --name qemu-vm --privileged --restart unless-stopped -v $(pwd):/data -p 6080:6080 -p 5900:5900 --add-host=localhost:127.0.0.1 qemu-novnc
               fi
+              
               if ! pgrep -f cloudflared > /dev/null; then
-                echo -e "\n⚠️  Cloudflare Tunnel đã dừng, khởi động lại..."
+                echo ""
+                echo "Cloudflare Tunnel da dung, khoi dong lai..."
                 nohup /usr/local/bin/cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
               fi
             fi
+            
             H=$((REMAINING / 3600))
             M=$(( (REMAINING % 3600) / 60 ))
             S=$((REMAINING % 60))
-            printf "\r⏳ Thời gian còn lại: %02d:%02d:%02d" $H $M $S
+            printf "\rThoi gian con lai: %02d:%02d:%02d" $H $M $S
             sleep 5
           done
+          
           echo ""
-          echo "🎯 ĐÃ HẾT THỜI GIAN - TỰ ĐỘNG DỪNG!"
+          echo "DA HET THOI GIAN - TU DONG DUNG!"
 
       # ---------- DỌN DẸP ----------
       - name: 🧹 DỌN DẸP HỆ THỐNG
         if: always()
         run: |
           echo ""
-          echo "🧹 ĐANG DỌN DẸP..."
+          echo "DON DEP HE THONG..."
           docker stop qemu-vm 2>/dev/null || true
           docker rm qemu-vm 2>/dev/null || true
           docker rmi qemu-novnc 2>/dev/null || true
@@ -336,4 +331,4 @@ jobs:
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
           sudo rm -f /etc/sudoers.d/AISTV-PREMIUM
           sudo tailscale down --accept-risk=all 2>/dev/null || true
-          echo "🎉 Dọn dẹp hoàn tất!"
+          echo "Don dep hoan tat!"
