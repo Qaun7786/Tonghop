@@ -35,7 +35,8 @@ jobs:
       # ---------- BANNER ----------
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
-          echo "🍎 AI STV PREMIUM - macOS Web Remote (dockur/macos)"
+          echo ""
+          echo "🍎 AI STV PREMIUM - macOS Web Remote"
           echo "⚡ Powered by AI STV"
           echo "🕒 Thời gian: ${{ github.event.inputs.duration }}"
           echo "📦 Phiên bản macOS: ${{ github.event.inputs.version }}"
@@ -44,46 +45,47 @@ jobs:
       # ---------- CÀI ĐẶT DOCKER ----------
       - name: 📦 CÀI ĐẶT DOCKER
         run: |
+          echo ""
           echo "📦 CÀI ĐẶT DOCKER..."
+          
+          # Gỡ containerd.io nếu có xung đột
+          sudo apt-get remove -y containerd.io 2>/dev/null || true
+          sudo apt-get remove -y containerd 2>/dev/null || true
+          
+          # Cài Docker bằng script chính thức
           curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
           sudo sh /tmp/get-docker.sh
           sudo systemctl enable docker
           sudo systemctl start docker
           sudo usermod -aG docker $USER
+          
           docker --version
+          echo "✅ Docker installed!"
 
       # ---------- CÀI ĐẶT CLOUDFLARED ----------
       - name: 📦 CÀI ĐẶT CLOUDFLARED
         run: |
+          echo ""
           echo "📦 CÀI ĐẶT CLOUDFLARED..."
+          
+          # Tải cloudflared
           wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /tmp/cloudflared
           sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
           rm /tmp/cloudflared
+          
           /usr/local/bin/cloudflared --version
-
-      # ---------- TẠO USER (TÙY CHỌN SSH) ----------
-      - name: 👤 TẠO TÀI KHOẢN SSH (TÙY CHỌN)
-        run: |
-          echo "👤 TẠO TÀI KHOẢN SSH (ĐỂ QUẢN LÝ CONTAINER)..."
-          PASSWORD="AISTV2024"
-          sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
-          sudo useradd -m -s /bin/bash AISTV-PREMIUM
-          echo "AISTV-PREMIUM:$PASSWORD" | sudo chpasswd
-          sudo usermod -aG sudo AISTV-PREMIUM
-          sudo usermod -aG docker AISTV-PREMIUM
-          echo "AISTV-PREMIUM ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/AISTV-PREMIUM
-          echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
-          echo "$PASSWORD" > /tmp/ssh_password.txt
+          echo "✅ Cloudflared installed!"
 
       # ---------- CHẠY CONTAINER MACOS ----------
       - name: 🚀 CHẠY CONTAINER MACOS
         run: |
+          echo ""
           echo "🚀 CHẠY CONTAINER MACOS (Phiên bản ${{ github.event.inputs.version }})..."
 
           # Tạo thư mục lưu trữ
           mkdir -p /home/runner/macos-storage
           
-          # Chạy container dockurr/macos với các cấu hình tối ưu
+          # Chạy container dockurr/macos
           docker run -d \
             --name macos \
             --device=/dev/kvm \
@@ -100,80 +102,74 @@ jobs:
             docker.io/dockurr/macos
 
           # Đợi container khởi động
-          echo "⏳ ĐỢI CONTAINER KHỞI ĐỘNG (CÓ THỂ MẤT VÀI PHÚT)..."
+          echo "⏳ Đợi container khởi động (có thể mất vài phút)..."
           sleep 30
 
           # Kiểm tra trạng thái container
           if docker ps | grep -q macos; then
-            echo "✅ CONTAINER ĐANG CHẠY"
+            echo "✅ Container đang chạy"
+            echo ""
+            echo "📋 Logs:"
             docker logs macos --tail 20
           else
-            echo "❌ CONTAINER KHÔNG CHẠY"
+            echo "❌ Container không chạy"
             docker logs macos
             exit 1
           fi
 
-      # ---------- CÀI ĐẶT TAILSCALE (TÙY CHỌN) ----------
-      - name: 🌐 THIẾT LẬP TAILSCALE (TÙY CHỌN)
-        env:
-          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
-        run: |
-          echo "🌐 THIẾT LẬP TAILSCALE..."
-          if ! command -v tailscale &>/dev/null; then
-            curl -fsSL https://tailscale.com/install.sh | sh
-          fi
-          sudo tailscale up --authkey="$TAILSCALE_AUTH_KEY" \
-                            --hostname="ai-stv-macos-$GITHUB_RUN_ID" \
-                            --accept-routes --accept-dns --reset
-          IP=""
-          for i in {1..20}; do
-            IP=$(tailscale ip -4 2>/dev/null)
-            if [[ -n "$IP" && "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "✅ ĐỊA CHỈ IP: $IP"
-              echo "TAILSCALE_IP=$IP" >> $GITHUB_ENV
-              break
-            fi
-            sleep 3
-          done
-          if [ -z "$IP" ]; then
-            echo "TAILSCALE_IP=localhost" >> $GITHUB_ENV
-          fi
-
-      # ---------- CLOUDFLARE TUNNEL CHO WEB VIEWER ----------
+      # ---------- CLOUDFLARE TUNNEL ----------
       - name: 🔗 TẠO CLOUDFLARE TUNNEL
         run: |
-          echo "🔗 TẠO CLOUDFLARE TUNNEL CHO PORT 8006..."
+          echo ""
+          echo "🔗 TẠO CLOUDFLARE TUNNEL..."
+
+          # Chạy cloudflared tunnel đến port 8006 (web viewer)
           nohup /usr/local/bin/cloudflared tunnel --url http://localhost:8006 > /tmp/cloudflared.log 2>&1 &
+
+          # Đợi tunnel khởi tạo
           sleep 15
+
+          # Lấy URL từ log
           TUNNEL_URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1)
+
           if [ -n "$TUNNEL_URL" ]; then
-            echo "✅ CLOUDFLARE TUNNEL: $TUNNEL_URL"
+            echo "✅ Cloudflare Tunnel đã sẵn sàng!"
             echo "CLOUDFLARE_URL=$TUNNEL_URL" >> $GITHUB_ENV
           else
-            echo "⚠️ KHÔNG THỂ LẤY URL TUNNEL"
+            echo "⚠️ Không thể lấy URL tunnel, kiểm tra log:"
             cat /tmp/cloudflared.log | tail -20
           fi
 
       # ---------- HIỂN THỊ THÔNG TIN ----------
       - name: 🎉 THÔNG TIN KẾT NỐI
         run: |
-          PASSWORD=$(cat /tmp/ssh_password.txt 2>/dev/null || echo "AISTV2024")
           CF_URL="${{ env.CLOUDFLARE_URL }}"
-          TAILSCALE_IP="${{ env.TAILSCALE_IP }}"
-
+          
           if [ -z "$CF_URL" ]; then
-            CF_URL="ĐANG KHỞI TẠO, XEM LOG"
+            CF_URL="Đang khởi tạo, xem log bên dưới"
           fi
-          if [ -z "$TAILSCALE_IP" ]; then
-            TAILSCALE_IP="localhost"
-          fi
+
+          DURATION_INPUT="${{ github.event.inputs.duration }}"
+          case "$DURATION_INPUT" in
+            "1h")   TOTAL_MINUTES=60; DISPLAY_TIME="1 giờ" ;;
+            "3h")   TOTAL_MINUTES=180; DISPLAY_TIME="3 giờ" ;;
+            "5h40m") TOTAL_MINUTES=340; DISPLAY_TIME="5 giờ 40 phút" ;;
+            "10h")  TOTAL_MINUTES=600; DISPLAY_TIME="10 giờ" ;;
+            "12h")  TOTAL_MINUTES=720; DISPLAY_TIME="12 giờ" ;;
+            *)      TOTAL_MINUTES=340; DISPLAY_TIME="5 giờ 40 phút (mặc định)" ;;
+          esac
+
+          START_EPOCH=$(date -u "+%s")
+          END_EPOCH=$((START_EPOCH + TOTAL_MINUTES * 60))
+          START_DATE=$(date -u -d "@$START_EPOCH" "+%Y-%m-%d %H:%M:%S")
+          END_DATE=$(date -u -d "@$END_EPOCH" "+%Y-%m-%d %H:%M:%S")
 
           echo ""
           echo "┌─────────────────────────────────────────────────────────────────────────────┐"
           echo "│                    🎉 KẾT NỐI THÀNH CÔNG!                                   │"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 🌐 WEB VIEWER (TRÌNH DUYỆT): $CF_URL"
-          echo "│ 🔐 VNC CLIENT: $TAILSCALE_IP:5900 (PASSWORD: macos)"
+          echo "│ 🔐 VNC CLIENT: localhost:5900 (Password: macos - chỉ dùng local)"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ 📋 HƯỚNG DẪN CÀI ĐẶT MACOS:"
           echo "│   1. Truy cập URL Cloudflare trên trình duyệt."
@@ -181,32 +177,87 @@ jobs:
           echo "│   3. Trong Recovery: Mở Disk Utility → Xóa đĩa (APFS)."
           echo "│   4. Quay lại và chọn Reinstall macOS."
           echo "│   5. Làm theo hướng dẫn và tạo tài khoản người dùng."
-          echo "│   (Tham khảo README của dockur/macos để biết thêm chi tiết)"
+          echo "│"
+          echo "│   📖 Tham khảo: https://github.com/dockur/macos"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ 🔗 SSH VÀO MÁY CHỦ (QUẢN LÝ):"
-          echo "│   ssh AISTV-PREMIUM@$TAILSCALE_IP"
-          echo "│   PASSWORD: $PASSWORD"
+          echo "│ ⏰ Thời gian bắt đầu: $START_DATE (UTC)"
+          echo "│ ⏰ Thời gian kết thúc: $END_DATE (UTC)"
+          echo "│ ⏳ Thời lượng: $DISPLAY_TIME"
           echo "└─────────────────────────────────────────────────────────────────────────────┘"
 
+          echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
+
       # ---------- DUY TRÌ PHIÊN ----------
-      - name: ⏳ DUY TRÌ PHIÊN
+      - name: ⏳ DUY TRÌ PHIÊN LÀM VIỆC
         run: |
-          # ... (giữ nguyên phần duy trì thời gian từ script trước) ...
-          # Lưu ý: Sử dụng TOTAL_MINUTES và vòng lặp kiểm tra container tương tự.
-          echo "⏳ DUY TRÌ PHIÊN LÀM VIỆC..."
-          sleep 3600 # Ví dụ, thay bằng logic duy trì thực tế
+          if [ -z "$TOTAL_MINUTES" ]; then
+            TOTAL_MINUTES=340
+          fi
+
+          START_EPOCH=$(date -u "+%s")
+          END_EPOCH=$((START_EPOCH + TOTAL_MINUTES * 60))
+
+          echo ""
+          echo "🔄 DUY TRÌ PHIÊN LÀM VIỆC..."
+          echo "🌐 Web URL: $CLOUDFLARE_URL"
+          echo "⏳ Thời gian còn lại: $TOTAL_MINUTES phút"
+          echo ""
+          echo "📌 Nhấn Ctrl+C để dừng (nếu chạy local)"
+
+          while true; do
+            NOW=$(date -u "+%s")
+            REMAINING=$((END_EPOCH - NOW))
+            
+            if [ $REMAINING -le 0 ]; then
+              break
+            fi
+            
+            # Kiểm tra container mỗi 2 phút
+            if (( REMAINING % 120 < 5 )); then
+              if ! docker ps | grep -q macos; then
+                echo ""
+                echo "⚠️ Container đã dừng, khởi động lại..."
+                cd /home/runner
+                docker start macos 2>/dev/null || docker run -d --name macos --device=/dev/kvm --device=/dev/net/tun --cap-add NET_ADMIN -p 8006:8006 -p 5900:5900 -e "VERSION=${{ github.event.inputs.version }}" -e "RAM_SIZE=8G" -e "CPU_CORES=4" -e "DISK_SIZE=64G" -v /home/runner/macos-storage:/storage --stop-timeout 120 docker.io/dockurr/macos
+              fi
+              
+              # Kiểm tra Cloudflare Tunnel
+              if ! pgrep -f cloudflared > /dev/null; then
+                echo ""
+                echo "⚠️ Cloudflare Tunnel đã dừng, khởi động lại..."
+                nohup /usr/local/bin/cloudflared tunnel --url http://localhost:8006 > /tmp/cloudflared.log 2>&1 &
+              fi
+            fi
+            
+            H=$((REMAINING / 3600))
+            M=$(( (REMAINING % 3600) / 60 ))
+            S=$((REMAINING % 60))
+            printf "\r⏳ Thời gian còn lại: %02d:%02d:%02d" $H $M $S
+            sleep 5
+          done
+
+          echo ""
+          echo "🎯 ĐÃ HẾT THỜI GIAN - TỰ ĐỘNG DỪNG!"
 
       # ---------- DỌN DẸP ----------
       - name: 🧹 DỌN DẸP HỆ THỐNG
         if: always()
         run: |
-          echo "🧹 DỌN DẸP..."
+          echo ""
+          echo "🧹 DỌN DẸP HỆ THỐNG..."
+
+          # Dừng container
           docker stop macos 2>/dev/null || true
           docker rm macos 2>/dev/null || true
+
+          # Dừng Cloudflare Tunnel
           pkill -f cloudflared 2>/dev/null || true
+
+          # Xóa file tạm
+          rm -f /tmp/cloudflared.log
+
+          # Xóa thư mục lưu trữ (tùy chọn - comment nếu muốn giữ lại)
           rm -rf /home/runner/macos-storage 2>/dev/null || true
-          rm -f /tmp/ssh_password.txt /tmp/cloudflared.log
-          sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
-          sudo rm -f /etc/sudoers.d/AISTV-PREMIUM
-          sudo tailscale down --accept-risk=all 2>/dev/null || true
+
           echo "✅ DỌN DẸP HOÀN TẤT!"
+          echo "👋 HẸN GẶP LẠI!"
