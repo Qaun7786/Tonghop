@@ -36,9 +36,11 @@ jobs:
           #!/usr/bin/env python3
           """
           getacc.py - Phong Pon auto claim + full ingame stats.
-          Drops into a GitHub runner (fresh IP = fresh quota), claims, prints TK|MK + stats.
 
-          No external deps. Python 3.8+.
+          Uses curl_cffi (Chrome TLS impersonation) so Cloudflare doesn't 403 the
+          runner IP; falls back to urllib if curl_cffi is missing.
+
+          No other external deps. Python 3.8+.
           """
 
           import argparse
@@ -51,6 +53,7 @@ jobs:
           import time
           import urllib.parse
           import urllib.request
+          import urllib.error
           import http.cookiejar
 
           try:
@@ -58,9 +61,26 @@ jobs:
           except Exception:
               pass
 
+          try:
+              from curl_cffi import requests as cffi_requests
+              _HAVE_CFFI = True
+          except ImportError:
+              _HAVE_CFFI = False
+
           BASE = "https://phongpon.2202cheat.top"
           UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+          HDRS = {
+              "User-Agent": UA,
+              "Accept": "application/json, text/plain, */*",
+              "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+              "Origin": BASE,
+              "Referer": BASE + "/index.php",
+              "X-Requested-With": "XMLHttpRequest",
+          }
+
+          IMPERSONATIONS = ["chrome", "chrome124", "chrome120", "safari", "firefox"]
 
           STAT_KEYS = {
               "Rank Hiện Tại": "rank_now",
@@ -73,27 +93,58 @@ jobs:
           }
 
 
-          def opener():
-              return urllib.request.build_opener(
-                  urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+          class Client:
+              """POST/GET with cookie session; auto-switches TLS fingerprint on 403."""
+
+              def __init__(self):
+                  self.idx = 0
+                  if _HAVE_CFFI:
+                      self.s = cffi_requests.Session(impersonate=IMPERSONATIONS[0])
+                      self.op = None
+                  else:
+                      self.s = None
+                      self.op = urllib.request.build_opener(
+                          urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+              def _rotate(self):
+                  if _HAVE_CFFI and self.idx + 1 < len(IMPERSONATIONS):
+                      self.idx += 1
+                      self.s = cffi_requests.Session(impersonate=IMPERSONATIONS[self.idx])
+
+              def request(self, url, data=None):
+                  if _HAVE_CFFI:
+                      try:
+                          if data is None:
+                              r = self.s.get(url, headers=HDRS, timeout=30)
+                          else:
+                              r = self.s.post(url, data=data, headers=HDRS, timeout=30)
+                          if r.status_code == 403:
+                              self._rotate()
+                          return r.status_code, r.text
+                      except Exception as e:
+                          return 0, f"__ERR__{e}"
+                  payload = urllib.parse.urlencode(data).encode() if data else None
+                  req = urllib.request.Request(
+                      url, data=payload, headers=HDRS,
+                      method="POST" if data else "GET")
+                  try:
+                      with self.op.open(req, timeout=30) as r:
+                          return r.status, r.read().decode("utf-8", "replace")
+                  except urllib.error.HTTPError as e:
+                      return e.code, e.read().decode("utf-8", "replace")
+                  except Exception as e:
+                      return 0, f"__ERR__{e}"
 
 
-          def _get(op, url, data=None):
-              h = {"User-Agent": UA, "Referer": BASE + "/index.php",
-                   "X-Requested-With": "XMLHttpRequest"}
-              req = urllib.request.Request(url, data=data, headers=h,
-                                           method="POST" if data else "GET")
-              with op.open(req, timeout=30) as r:
-                  return r.read().decode("utf-8", "replace")
-
-
-          def api(op, action, **fields):
-              body = urllib.parse.urlencode({"action": action, **fields}).encode()
-              raw = _get(op, BASE + "/api.php", body)
+          def api(cli, action, **fields):
+              body = {"action": action, **fields}
+              status, raw = cli.request(BASE + "/api.php", body)
+              if raw.startswith("__ERR__"):
+                  return {"ok": False, "err": raw[7:], "http": status}
               try:
                   return json.loads(raw)
               except json.JSONDecodeError:
-                  return {"ok": False, "cf": True, "raw": raw[:160]}
+                  return {"ok": False, "http": status, "cf": status in (403, 503), "raw": raw[:160]}
 
 
           def clean(s):
@@ -118,7 +169,6 @@ jobs:
               m = re.search(r"GAMES:\s*<strong>([^<]*)</strong>", html_text)
               acc["games"] = clean(m.group(1)) if m else ""
 
-              # every <div class="k">Label</div><div class="v">Value</div>
               for k, v in re.findall(
                       r'<div class="k">(.*?)</div>\s*<div class="v"[^>]*>(.*?)</div>',
                       html_text, re.S):
@@ -130,7 +180,6 @@ jobs:
                   else:
                       acc.setdefault("extra", {})[label] = val
 
-              # skin tier breakdown: <span class="skin-badge-count ..."> NAME: N </span>
               tiers = {}
               for name, n in re.findall(
                       r'class="skin-badge-count[^"]*">\s*([A-Za-z0-9\- ]+?):\s*(\d+)', html_text):
@@ -140,23 +189,24 @@ jobs:
               return acc
 
 
-          def fetch_slug(op, slug):
-              return parse_note(_get(op, BASE + "/note.php?slug=" + urllib.parse.quote(slug)), slug)
+          def fetch_slug(cli, slug):
+              status, body = cli.request(BASE + "/note.php?slug=" + urllib.parse.quote(slug))
+              return parse_note(body, slug)
 
 
-          def claim(op, game):
-              j = api(op, "start_claim", game_type=game)
+          def claim(cli, game):
+              j = api(cli, "start_claim", game_type=game)
               if j.get("cf"):
-                  return None, "cloudflare challenge"
+                  return None, f"cloudflare {j.get('http')}"
               if not j.get("ok"):
-                  return None, j.get("msg", "claim failed")
+                  return None, j.get("msg") or j.get("err") or "claim failed"
               inner = urllib.parse.parse_qs(
                   urllib.parse.urlsplit(j["short_url"]).query).get("url", [""])[0]
               slug = urllib.parse.parse_qs(
                   urllib.parse.urlsplit(inner).query).get("slug", [""])[0]
               if not slug:
                   return None, "no slug in short_url"
-              acc = fetch_slug(op, slug)
+              acc = fetch_slug(cli, slug)
               acc["game"] = "Liên Quân" if game == "lienquan" else "ZingSpeed"
               return acc, None
 
@@ -204,22 +254,24 @@ jobs:
               ap.add_argument("--out", default="accounts.txt")
               a = ap.parse_args()
 
-              op = opener()
-              open(a.out, "a", encoding="utf-8").close()   # file luôn tồn tại cho artifact
+              cli = Client()
+              open(a.out, "a", encoding="utf-8").close()
+
+              print(f"[net] {'curl_cffi/' + IMPERSONATIONS[cli.idx] if _HAVE_CFFI else 'urllib'}")
 
               if a.slug:
-                  acc = fetch_slug(op, a.slug)
+                  acc = fetch_slug(cli, a.slug)
                   acc["game"] = "Direct"
                   print_acc(acc)
                   return
 
-              st = api(op, "sync_ip")
+              st = api(cli, "sync_ip")
               if st.get("ok"):
                   print(f"[ip] {st.get('ip')} | blocked={st.get('ip_blocked')} | "
                         f"LQ used={st.get('lq_daily_used')} ZS used={st.get('zs_daily_used')} | "
                         f"avail={st.get('avail_count')}/{st.get('zs_avail_count')}")
               elif st.get("cf"):
-                  print("[ip] Cloudflare challenge — runner IP bị chặn")
+                  print(f"[ip] Cloudflare chặn (HTTP {st.get('http')})")
               else:
                   print("[ip]", st)
 
@@ -229,15 +281,15 @@ jobs:
 
               for attempt in range(1, a.retries + 1):
                   user = "pp%06d" % random.randint(0, 999999)
-                  reg = api(op, "register", username=user, password="Bench#2026")
+                  reg = api(cli, "register", username=user, password="Bench#2026")
                   if not reg.get("ok"):
-                      last_err = str(reg.get("msg") or reg)
+                      last_err = str(reg.get("msg") or reg.get("err") or reg)
                       print(f"[{attempt}] register fail: {last_err}")
                       time.sleep(3)
                       continue
 
                   for g in list(games):
-                      acc, err = claim(op, g)
+                      acc, err = claim(cli, g)
                       if acc and acc.get("ok"):
                           got.append(acc)
                           games.remove(g)
@@ -273,6 +325,7 @@ jobs:
           if __name__ == "__main__":
               main()
           PYEOF
+          python3 -m pip install --quiet --disable-pip-version-check curl_cffi || true
           python3 getacc.py --game "${{ github.event.inputs.game }}" --retries "${{ github.event.inputs.retries }}" || true
           echo ""
           echo "===== ACC ====="
