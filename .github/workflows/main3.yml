@@ -205,6 +205,7 @@ jobs:
               a = ap.parse_args()
 
               op = opener()
+              open(a.out, "a", encoding="utf-8").close()   # file luôn tồn tại cho artifact
 
               if a.slug:
                   acc = fetch_slug(op, a.slug)
@@ -212,14 +213,26 @@ jobs:
                   print_acc(acc)
                   return
 
+              st = api(op, "sync_ip")
+              if st.get("ok"):
+                  print(f"[ip] {st.get('ip')} | blocked={st.get('ip_blocked')} | "
+                        f"LQ used={st.get('lq_daily_used')} ZS used={st.get('zs_daily_used')} | "
+                        f"avail={st.get('avail_count')}/{st.get('zs_avail_count')}")
+              elif st.get("cf"):
+                  print("[ip] Cloudflare challenge — runner IP bị chặn")
+              else:
+                  print("[ip]", st)
+
               games = ["lienquan", "zingspeed"] if a.game == "both" else [a.game]
               got = []
+              last_err = ""
 
               for attempt in range(1, a.retries + 1):
                   user = "pp%06d" % random.randint(0, 999999)
                   reg = api(op, "register", username=user, password="Bench#2026")
                   if not reg.get("ok"):
-                      print(f"[{attempt}] register fail: {reg.get('msg') or reg}")
+                      last_err = str(reg.get("msg") or reg)
+                      print(f"[{attempt}] register fail: {last_err}")
                       time.sleep(3)
                       continue
 
@@ -230,13 +243,18 @@ jobs:
                           games.remove(g)
                           print_acc(acc)
                       else:
+                          last_err = str(err)
                           print(f"[{attempt}] {g}: {err}")
                   if not games:
                       break
                   time.sleep(2)
 
               if not got:
+                  with open(a.out, "a", encoding="utf-8") as f:
+                      f.write(f"# FAILED | ip={st.get('ip')} | LQ used={st.get('lq_daily_used')} "
+                              f"ZS used={st.get('zs_daily_used')} | last={last_err}\n")
                   print("Không lấy được acc — IP runner có thể đã bị dùng hoặc bị chặn.")
+                  print("Lý do cuối:", last_err)
                   sys.exit(2)
 
               with open(a.out, "a", encoding="utf-8") as f:
