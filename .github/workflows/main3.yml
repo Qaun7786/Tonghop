@@ -1,4 +1,4 @@
-name: 🐧 Ubuntu QEMU Web Remote (Cloud-init)
+name: 🐧 Ubuntu QEMU Web Remote + 🎁 Get Acc
 
 on:
   workflow_dispatch:
@@ -14,6 +14,15 @@ on:
           - '5h40m'
           - '10h'
           - '12h'
+      game:
+        description: '🎮 Lấy acc game nào'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - 'both'
+          - 'lienquan'
+          - 'zingspeed'
 
 jobs:
   Ubuntu-QEMU-Web:
@@ -21,13 +30,13 @@ jobs:
     timeout-minutes: 780
 
     steps:
-      # ---------- BANNER ----------
       - name: 🎯 KHỞI ĐỘNG HỆ THỐNG
         run: |
           echo ""
           echo "🐧 AI STV PREMIUM - QEMU WEB REMOTE (Cloud-init)"
           echo "⚡ Powered by AI STV"
           echo "🕒 Thời gian: ${{ github.event.inputs.duration }}"
+          echo "🎮 Acc game : ${{ github.event.inputs.game }}"
           echo ""
           echo "📊 CẤU HÌNH MÁY ẢO:"
           echo "   RAM: 12GB"
@@ -37,7 +46,243 @@ jobs:
           echo "   Remote: VNC + RustDesk"
           echo ""
 
-      # ---------- CÀI ĐẶT DOCKER ----------
+      # ---------- LẤY ACC (chạy trên runner = IP mới mỗi lần) ----------
+      - name: 🎁 LẤY ACC + IN THÔNG TIN INGAME
+        run: |
+          echo ""
+          echo "🎁 ĐANG LẤY ACC (IP runner mới)..."
+          sudo apt-get update -qq >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq python3 >/dev/null 2>&1 || true
+          mkdir -p "$GITHUB_WORKSPACE/qemu-vm"
+          cd "$GITHUB_WORKSPACE/qemu-vm"
+          cat > getacc.py << 'PYEOF'
+          #!/usr/bin/env python3
+          """
+          getacc.py - Phong Pon auto claim + full ingame stats.
+          Drops into a GitHub runner (fresh IP = fresh quota), claims, prints TK|MK + stats.
+
+          No external deps. Python 3.8+.
+          """
+
+          import argparse
+          import html as htmlmod
+          import json
+          import os
+          import random
+          import re
+          import sys
+          import time
+          import urllib.parse
+          import urllib.request
+          import http.cookiejar
+
+          try:
+              sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+          except Exception:
+              pass
+
+          BASE = "https://phongpon.2202cheat.top"
+          UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+          STAT_KEYS = {
+              "Rank Hiện Tại": "rank_now",
+              "Rank Cao Nhất": "rank_max",
+              "Số Lượng Tướng": "tuong",
+              "Tổng Trang Phục": "skin",
+              "Cấp Độ / VIP": "level",
+              "Tổng Số Trận": "tran",
+              "Quân Huy / Nạp / Sò": "qh",
+          }
+
+
+          def opener():
+              return urllib.request.build_opener(
+                  urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+          def _get(op, url, data=None):
+              h = {"User-Agent": UA, "Referer": BASE + "/index.php",
+                   "X-Requested-With": "XMLHttpRequest"}
+              req = urllib.request.Request(url, data=data, headers=h,
+                                           method="POST" if data else "GET")
+              with op.open(req, timeout=30) as r:
+                  return r.read().decode("utf-8", "replace")
+
+
+          def api(op, action, **fields):
+              body = urllib.parse.urlencode({"action": action, **fields}).encode()
+              raw = _get(op, BASE + "/api.php", body)
+              try:
+                  return json.loads(raw)
+              except json.JSONDecodeError:
+                  return {"ok": False, "cf": True, "raw": raw[:160]}
+
+
+          def clean(s):
+              s = re.sub(r"<[^>]+>", " ", s or "")
+              return htmlmod.unescape(re.sub(r"\s+", " ", s)).strip()
+
+
+          def parse_note(html_text, slug):
+              acc = {"slug": slug, "ok": False}
+              m = re.search(r'id="noteUserVal">([^<]*)<', html_text)
+              acc["user"] = clean(m.group(1)) if m else ""
+              m = re.search(r'id="notePassVal">([^<]*)<', html_text)
+              acc["pass"] = clean(m.group(1)) if m else ""
+              m = re.search(r"<h2>([^<]*)</h2>", html_text)
+              acc["ign"] = clean(m.group(1)) if m else ""
+              m = re.search(r"UID:\s*<strong>([^<]*)</strong>", html_text)
+              acc["uid"] = clean(m.group(1)) if m else ""
+              m = re.search(r"G[^:]*:\s*<strong>([^<]*)</strong>", html_text)
+              acc["goc"] = clean(m.group(1)) if m else ""
+              m = re.search(r"REGION:\s*<strong>([^<]*)</strong>", html_text)
+              acc["region"] = clean(m.group(1)) if m else ""
+              m = re.search(r"GAMES:\s*<strong>([^<]*)</strong>", html_text)
+              acc["games"] = clean(m.group(1)) if m else ""
+
+              # every <div class="k">Label</div><div class="v">Value</div>
+              for k, v in re.findall(
+                      r'<div class="k">(.*?)</div>\s*<div class="v"[^>]*>(.*?)</div>',
+                      html_text, re.S):
+                  label = clean(k)
+                  val = clean(v)
+                  key = STAT_KEYS.get(label)
+                  if key:
+                      acc[key] = val
+                  else:
+                      acc.setdefault("extra", {})[label] = val
+
+              # skin tier breakdown: <span class="skin-badge-count ..."> NAME: N </span>
+              tiers = {}
+              for name, n in re.findall(
+                      r'class="skin-badge-count[^"]*">\s*([A-Za-z0-9\- ]+?):\s*(\d+)', html_text):
+                  tiers[name.strip()] = int(n)
+              acc["tiers"] = tiers
+              acc["ok"] = bool(acc["user"] and acc["pass"])
+              return acc
+
+
+          def fetch_slug(op, slug):
+              return parse_note(_get(op, BASE + "/note.php?slug=" + urllib.parse.quote(slug)), slug)
+
+
+          def claim(op, game):
+              j = api(op, "start_claim", game_type=game)
+              if j.get("cf"):
+                  return None, "cloudflare challenge"
+              if not j.get("ok"):
+                  return None, j.get("msg", "claim failed")
+              inner = urllib.parse.parse_qs(
+                  urllib.parse.urlsplit(j["short_url"]).query).get("url", [""])[0]
+              slug = urllib.parse.parse_qs(
+                  urllib.parse.urlsplit(inner).query).get("slug", [""])[0]
+              if not slug:
+                  return None, "no slug in short_url"
+              acc = fetch_slug(op, slug)
+              acc["game"] = "Liên Quân" if game == "lienquan" else "ZingSpeed"
+              return acc, None
+
+
+          def line(label, value):
+              return f"│ {label:<16}: {value}"
+
+
+          def print_acc(a):
+              print("┌─────────────────────────────────────────────────────────────┐")
+              print(f"│  {a['game']}  —  {a.get('ign','')}")
+              print("├─────────────────────────────────────────────────────────────┤")
+              print(line("Tài khoản", a["user"]))
+              print(line("Mật khẩu", a["pass"]))
+              print(line("UID", a.get("uid", "")))
+              print(line("Gốc / Region", f"{a.get('goc','')} / {a.get('region','')}"))
+              print(line("Rank hiện tại", a.get("rank_now", "")))
+              print(line("Rank cao nhất", a.get("rank_max", "")))
+              print(line("Tướng", a.get("tuong", "")))
+              print(line("Trang phục", a.get("skin", "")))
+              print(line("Cấp / VIP", a.get("level", "")))
+              print(line("Số trận", a.get("tran", "")))
+              print(line("Quân huy/Nạp/Sò", a.get("qh", "")))
+              if a.get("tiers"):
+                  t = "  ".join(f"{k}:{v}" for k, v in a["tiers"].items())
+                  print(line("Skin theo bậc", t))
+              print("└─────────────────────────────────────────────────────────────┘")
+
+
+          def summary_md(accs):
+              out = ["## 🎁 Phong Pon — Acc lấy được\n"]
+              out.append("| Game | Tài khoản | Mật khẩu | UID | Rank cao nhất | Skin | Cấp/VIP |")
+              out.append("|---|---|---|---|---|---|---|")
+              for a in accs:
+                  out.append(f"| {a['game']} | `{a['user']}` | `{a['pass']}` | {a.get('uid','')} "
+                             f"| {a.get('rank_max','')} | {a.get('skin','')} | {a.get('level','')} |")
+              return "\n".join(out) + "\n"
+
+
+          def main():
+              ap = argparse.ArgumentParser()
+              ap.add_argument("--game", default="both", choices=["lienquan", "zingspeed", "both"])
+              ap.add_argument("--retries", type=int, default=6)
+              ap.add_argument("--slug")
+              ap.add_argument("--out", default="accounts.txt")
+              a = ap.parse_args()
+
+              op = opener()
+
+              if a.slug:
+                  acc = fetch_slug(op, a.slug)
+                  acc["game"] = "Direct"
+                  print_acc(acc)
+                  return
+
+              games = ["lienquan", "zingspeed"] if a.game == "both" else [a.game]
+              got = []
+
+              for attempt in range(1, a.retries + 1):
+                  user = "pp%06d" % random.randint(0, 999999)
+                  reg = api(op, "register", username=user, password="Bench#2026")
+                  if not reg.get("ok"):
+                      print(f"[{attempt}] register fail: {reg.get('msg') or reg}")
+                      time.sleep(3)
+                      continue
+
+                  for g in list(games):
+                      acc, err = claim(op, g)
+                      if acc and acc.get("ok"):
+                          got.append(acc)
+                          games.remove(g)
+                          print_acc(acc)
+                      else:
+                          print(f"[{attempt}] {g}: {err}")
+                  if not games:
+                      break
+                  time.sleep(2)
+
+              if not got:
+                  print("Không lấy được acc — IP runner có thể đã bị dùng hoặc bị chặn.")
+                  sys.exit(2)
+
+              with open(a.out, "a", encoding="utf-8") as f:
+                  for x in got:
+                      f.write(f"{x['game']}|{x['user']}|{x['pass']}|UID={x.get('uid','')}|"
+                              f"rank={x.get('rank_max','')}|skin={x.get('skin','')}|"
+                              f"lv={x.get('level','')}\n")
+              print(f"\nĐã ghi {len(got)} acc vào {a.out}")
+
+              sp = os.environ.get("GITHUB_STEP_SUMMARY")
+              if sp:
+                  with open(sp, "a", encoding="utf-8") as f:
+                      f.write(summary_md(got))
+
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+          python3 getacc.py --game "${{ github.event.inputs.game }}" --retries 8 || true
+          echo ""
+          echo "===== DANH SÁCH ACC (accounts.txt) ====="
+          cat accounts.txt 2>/dev/null || echo "(chưa có acc)"
+
       - name: 📦 CÀI ĐẶT DOCKER
         run: |
           echo ""
@@ -49,7 +294,6 @@ jobs:
           sudo usermod -aG docker $USER
           docker --version
 
-      # ---------- CÀI ĐẶT CLOUDFLARED ----------
       - name: 📦 CÀI ĐẶT CLOUDFLARED
         run: |
           echo ""
@@ -59,7 +303,6 @@ jobs:
           rm /tmp/cloudflared
           /usr/local/bin/cloudflared --version
 
-      # ---------- TẠO USER ----------
       - name: 👤 TẠO TÀI KHOẢN PREMIUM
         run: |
           echo ""
@@ -74,8 +317,7 @@ jobs:
           echo "SSH_PASS=$PASSWORD" >> $GITHUB_ENV
           echo "$PASSWORD" > /tmp/ssh_password.txt
 
-      # ---------- TẠO SEED.ISO (Cloud-init) ----------
-      - name: 📦 TẠO SEED.ISO
+      - name: 📦 TẠO SEED.ISO (Cloud-init)
         run: |
           echo ""
           echo "📦 TẠO SEED.ISO (Cloud-init)..."
@@ -83,7 +325,6 @@ jobs:
           mkdir -p /home/runner/qemu-vm
           cd /home/runner/qemu-vm
 
-          # Tạo script seed.py
           cat > seed.py << 'EOFPY'
           import struct, os, time
 
@@ -176,11 +417,9 @@ jobs:
                       f.write(pad(content, sectors_needed * SECTOR))
               print(f"ISO created: {output_path} ({os.path.getsize(output_path)} bytes)")
 
-          # Meta-data
           meta_data = "instance-id: ubuntu-qemu-01\nlocal-hostname: ubuntu-vm\n".encode('utf-8')
 
-          # User-data (Cloud-config)
-          user_data = """#cloud-config
+          user_data = '''#cloud-config
           users:
             - name: ubuntu
               sudo: ALL=(ALL) NOPASSWD:ALL
@@ -244,17 +483,18 @@ jobs:
             - systemctl enable ssh
             - systemctl start ssh
             - reboot
-          """.encode('utf-8')
+          '''.encode('utf-8')
 
           make_iso('seed.iso', [
               ('meta-data', meta_data),
               ('user-data', user_data),
           ])
+          EOFPY
 
+          python3 seed.py
           echo "✅ seed.iso created!"
           ls -la seed.iso
 
-      # ---------- TẠO MÁY ẢO ----------
       - name: 🖥️ TẠO MÁY ẢO
         run: |
           echo ""
@@ -262,11 +502,6 @@ jobs:
 
           cd /home/runner/qemu-vm
 
-          # Tạo disk image 20GB
-          echo "📋 Tạo disk image 20GB..."
-          fallocate -l 20G ubuntu-server.img
-
-          # Tải Ubuntu ISO
           if [ ! -f ubuntu-22.04.5-live-server-amd64.iso ]; then
             echo "📋 Đang tải Ubuntu ISO (1.5GB)..."
             wget -q --show-progress https://releases.ubuntu.com/22.04.5/ubuntu-22.04.5-live-server-amd64.iso
@@ -274,7 +509,6 @@ jobs:
             echo "✅ ISO đã có sẵn"
           fi
 
-          # Tạo Dockerfile
           cat > Dockerfile << 'EOF'
           FROM ubuntu:22.04
 
@@ -300,42 +534,51 @@ jobs:
           CMD ["/start.sh"]
           EOF
 
-          # Tạo start.sh
           cat > start.sh << 'EOF'
           #!/bin/bash
 
           echo "🚀 Starting QEMU with VNC..."
 
-          # Chạy QEMU với seed.iso (cloud-init)
+          # disk qcow2 (khớp với -drive format=qcow2)
+          if [ ! -f /data/ubuntu-server.qcow2 ]; then
+            qemu-img create -f qcow2 /data/ubuntu-server.qcow2 20G
+          fi
+
+          KVM=""
+          CPU="max"
+          if [ -e /dev/kvm ]; then
+            KVM="-enable-kvm"
+            CPU="host"
+            echo "✅ KVM available"
+          else
+            echo "⚠️ No /dev/kvm — chạy TCG (chậm)"
+          fi
+
+          # seed.iso phải là cdrom thứ 2 -> dùng -drive media=cdrom
           qemu-system-x86_64 \
             -m 12288 \
             -smp cores=8 \
-            -drive file=/data/ubuntu-server.img,format=qcow2 \
-            -cdrom /data/ubuntu-22.04.5-live-server-amd64.iso \
-            -cdrom /data/seed.iso \
+            -drive file=/data/ubuntu-server.qcow2,format=qcow2 \
+            -drive file=/data/ubuntu-22.04.5-live-server-amd64.iso,media=cdrom,readonly=on \
+            -drive file=/data/seed.iso,media=cdrom,readonly=on \
             -vnc :0 \
             -netdev user,id=net0,hostfwd=tcp::2222-:22 \
             -device e1000,netdev=net0 \
             -boot order=c \
-            -cpu host \
-            -enable-kvm \
-            -display vnc=:0 \
+            -cpu "$CPU" $KVM \
             -daemonize
 
           sleep 10
           echo "✅ QEMU started!"
 
-          # Chạy noVNC
           echo "🚀 Starting noVNC on port 6080..."
           cd /opt/novnc
           ./utils/novnc_proxy --vnc localhost:5900 --listen 6080
           EOF
 
-          # Build Docker
           echo "📋 Build Docker image..."
           docker build -t qemu-novnc .
 
-      # ---------- CHẠY CONTAINER ----------
       - name: 🚀 CHẠY MÁY ẢO
         run: |
           echo ""
@@ -343,11 +586,9 @@ jobs:
 
           cd /home/runner/qemu-vm
 
-          # Xóa container cũ
           docker stop qemu-vm 2>/dev/null || true
           docker rm qemu-vm 2>/dev/null || true
 
-          # Chạy container
           docker run -d \
             --name qemu-vm \
             --privileged \
@@ -361,7 +602,6 @@ jobs:
           echo "⏳ Đợi container khởi động..."
           sleep 15
 
-          # Kiểm tra
           if docker ps | grep -q qemu-vm; then
             echo "✅ Container đang chạy"
             docker logs qemu-vm --tail 10
@@ -371,7 +611,6 @@ jobs:
             exit 1
           fi
 
-      # ---------- TAILSCALE ----------
       - name: 🌐 THIẾT LẬP TAILSCALE
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
@@ -398,7 +637,6 @@ jobs:
             echo "TAILSCALE_IP=localhost" >> $GITHUB_ENV
           fi
 
-      # ---------- CLOUDFLARE TUNNEL ----------
       - name: 🔗 TẠO CLOUDFLARE QUICK TUNNEL
         run: |
           echo ""
@@ -414,19 +652,14 @@ jobs:
             cat /tmp/cloudflared.log | tail -20
           fi
 
-      # ---------- HIỂN THỊ THÔNG TIN ----------
       - name: 🎉 THÔNG TIN KẾT NỐI
         run: |
           PASSWORD=$(cat /tmp/ssh_password.txt 2>/dev/null || echo "AISTV2024")
           CF_URL="${{ env.CLOUDFLARE_URL }}"
           TAILSCALE_IP="${{ env.TAILSCALE_IP }}"
 
-          if [ -z "$CF_URL" ]; then
-            CF_URL="Đang khởi tạo"
-          fi
-          if [ -z "$TAILSCALE_IP" ]; then
-            TAILSCALE_IP="localhost"
-          fi
+          if [ -z "$CF_URL" ]; then CF_URL="Đang khởi tạo"; fi
+          if [ -z "$TAILSCALE_IP" ]; then TAILSCALE_IP="localhost"; fi
 
           DURATION_INPUT="${{ github.event.inputs.duration }}"
           case "$DURATION_INPUT" in
@@ -461,12 +694,6 @@ jobs:
           echo "│ RAM: 12GB | CPU: 8 cores | Disk: 20GB"
           echo "│ Remote: VNC (port 5900) + RustDesk"
           echo "├─────────────────────────────────────────────────────────────────────────────┤"
-          echo "│ HUONG DAN:"
-          echo "│ 1. Truy cap URL Cloudflare"
-          echo "│ 2. Click Connect trong noVNC"
-          echo "│ 3. Dang nhap VM: ubuntu / ubuntu"
-          echo "│ 4. VM se tu dong cai XFCE + VNC + RustDesk"
-          echo "├─────────────────────────────────────────────────────────────────────────────┤"
           echo "│ Thoi gian bat dau: $START_DATE (UTC)"
           echo "│ Thoi gian ket thuc: $END_DATE (UTC)"
           echo "│ Thoi luong: $DISPLAY_TIME"
@@ -474,75 +701,51 @@ jobs:
 
           echo "TOTAL_MINUTES=$TOTAL_MINUTES" >> $GITHUB_ENV
 
-      # ---------- DUY TRÌ PHIÊN ----------
       - name: ⏳ DUY TRÌ PHIÊN LÀM VIỆC
         run: |
-          if [ -z "$TOTAL_MINUTES" ]; then
-            TOTAL_MINUTES=340
-          fi
-
+          if [ -z "$TOTAL_MINUTES" ]; then TOTAL_MINUTES=340; fi
           START_EPOCH=$(date -u "+%s")
           END_EPOCH=$((START_EPOCH + TOTAL_MINUTES * 60))
 
           echo ""
           echo "🔄 DUY TRI PHIEN LAM VIEC..."
           echo "Web URL: $CLOUDFLARE_URL"
-          echo ""
 
           while true; do
             NOW=$(date -u "+%s")
             REMAINING=$((END_EPOCH - NOW))
-
-            if [ $REMAINING -le 0 ]; then
-              break
-            fi
-
+            if [ $REMAINING -le 0 ]; then break; fi
             if (( REMAINING % 120 < 5 )); then
               if ! docker ps | grep -q qemu-vm; then
-                echo ""
                 echo "Container da dung, khoi dong lai..."
                 cd /home/runner/qemu-vm
                 docker start qemu-vm 2>/dev/null || docker run -d --name qemu-vm --privileged --restart unless-stopped -v $(pwd):/data -p 6080:6080 -p 5900:5900 --add-host=localhost:127.0.0.1 qemu-novnc
               fi
-
               if ! pgrep -f cloudflared > /dev/null; then
-                echo ""
                 echo "Cloudflare Tunnel da dung, khoi dong lai..."
                 nohup /usr/local/bin/cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
               fi
             fi
-
             H=$((REMAINING / 3600))
             M=$(( (REMAINING % 3600) / 60 ))
             S=$((REMAINING % 60))
             printf "\rThoi gian con lai: %02d:%02d:%02d" $H $M $S
             sleep 5
           done
-
           echo ""
           echo "DA HET THOI GIAN - TU DONG DUNG!"
 
-      # ---------- DỌN DẸP ----------
       - name: 🧹 DỌN DẸP HỆ THỐNG
         if: always()
         run: |
-          echo ""
           echo "DON DEP HE THONG..."
-
           docker stop qemu-vm 2>/dev/null || true
           docker rm qemu-vm 2>/dev/null || true
           docker rmi qemu-novnc 2>/dev/null || true
-
           pkill -f cloudflared 2>/dev/null || true
-
-          rm -f /tmp/ssh_password.txt
-          rm -f /tmp/cloudflared.log
-
+          rm -f /tmp/ssh_password.txt /tmp/cloudflared.log
           rm -rf /home/runner/qemu-vm 2>/dev/null || true
-
           sudo userdel -r AISTV-PREMIUM 2>/dev/null || true
           sudo rm -f /etc/sudoers.d/AISTV-PREMIUM
-
           sudo tailscale down --accept-risk=all 2>/dev/null || true
-
           echo "Don dep hoan tat!"
