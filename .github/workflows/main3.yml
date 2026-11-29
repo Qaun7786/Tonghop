@@ -20,7 +20,7 @@ on:
 jobs:
   get-acc:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -37,10 +37,12 @@ jobs:
           """
           getacc.py - Phong Pon auto claim + full ingame stats.
 
-          Uses curl_cffi (Chrome TLS impersonation) so Cloudflare doesn't 403 the
-          runner IP; falls back to urllib if curl_cffi is missing.
+          Cloudflare on this site issues a managed JS challenge ("Just a moment...")
+          to datacenter IPs. TLS impersonation alone is not enough, so this uses a real
+          headless Chromium (Playwright) to clear the challenge, then calls the same
+          origin with the browser's cookies. Falls back to curl_cffi / urllib.
 
-          No other external deps. Python 3.8+.
+          Backends, in order: playwright -> curl_cffi -> urllib.
           """
 
           import argparse
@@ -61,15 +63,9 @@ jobs:
           except Exception:
               pass
 
-          try:
-              from curl_cffi import requests as cffi_requests
-              _HAVE_CFFI = True
-          except ImportError:
-              _HAVE_CFFI = False
-
           BASE = "https://phongpon.2202cheat.top"
           UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
 
           HDRS = {
               "User-Agent": UA,
@@ -79,8 +75,6 @@ jobs:
               "Referer": BASE + "/index.php",
               "X-Requested-With": "XMLHttpRequest",
           }
-
-          IMPERSONATIONS = ["chrome", "chrome124", "chrome120", "safari", "firefox"]
 
           STAT_KEYS = {
               "Rank Hiện Tại": "rank_now",
@@ -92,41 +86,142 @@ jobs:
               "Quân Huy / Nạp / Sò": "qh",
           }
 
+          STEALTH_JS = """
+          Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+          Object.defineProperty(navigator, 'languages', {get: () => ['vi-VN','vi','en-US','en']});
+          Object.defineProperty(navigator, 'plugins', {get: () => [1,2,3,4,5]});
+          window.chrome = {runtime: {}};
+          """
 
-          class Client:
-              """POST/GET with cookie session; auto-switches TLS fingerprint on 403."""
+
+          # --------------------------------------------------------------------------
+          # backends
+          # --------------------------------------------------------------------------
+          class PlaywrightClient:
+              name = "playwright"
 
               def __init__(self):
-                  self.idx = 0
-                  if _HAVE_CFFI:
-                      self.s = cffi_requests.Session(impersonate=IMPERSONATIONS[0])
-                      self.op = None
-                  else:
-                      self.s = None
-                      self.op = urllib.request.build_opener(
-                          urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                  from playwright.sync_api import sync_playwright
+                  headless = os.environ.get("PP_HEADLESS", "1") != "0"
+                  self.pw = sync_playwright().start()
+                  try:
+                      self.browser = self.pw.chromium.launch(
+                          headless=headless,
+                          args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                                "--disable-blink-features=AutomationControlled"])
+                  except Exception:
+                      # browser binary missing -> try the packaged Chrome channel
+                      self.browser = self.pw.chromium.launch(
+                          headless=headless, channel="chrome",
+                          args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                                "--disable-blink-features=AutomationControlled"])
+                  self.ctx = self.browser.new_context(
+                      user_agent=UA, locale="vi-VN",
+                      viewport={"width": 1366, "height": 768})
+                  self.ctx.add_init_script(STEALTH_JS)
+                  self.page = self.ctx.new_page()
+                  self.page.set_default_timeout(60000)
+                  try:
+                      self.page.goto(BASE + "/index.php", wait_until="domcontentloaded", timeout=90000)
+                  except Exception:
+                      pass
+                  self.clear_challenge()
 
-              def _rotate(self):
-                  if _HAVE_CFFI and self.idx + 1 < len(IMPERSONATIONS):
-                      self.idx += 1
-                      self.s = cffi_requests.Session(impersonate=IMPERSONATIONS[self.idx])
-
-              def request(self, url, data=None):
-                  if _HAVE_CFFI:
+              def clear_challenge(self, seconds=45):
+                  for _ in range(seconds):
                       try:
-                          if data is None:
-                              r = self.s.get(url, headers=HDRS, timeout=30)
-                          else:
-                              r = self.s.post(url, data=data, headers=HDRS, timeout=30)
-                          if r.status_code == 403:
-                              self._rotate()
-                          return r.status_code, r.text
-                      except Exception as e:
-                          return 0, f"__ERR__{e}"
+                          if "just a moment" not in self.page.title().lower():
+                              return True
+                      except Exception:
+                          pass
+                      self.page.wait_for_timeout(1000)
+                  return False
+
+              def api(self, action, **fields):
+                  data = {"action": action, **fields}
+                  try:
+                      txt = self.page.evaluate(
+                          """async (d) => {
+                              const r = await fetch('/api.php', {
+                                  method: 'POST',
+                                  body: new URLSearchParams(d),
+                                  headers: {'X-Requested-With': 'XMLHttpRequest'}
+                              });
+                              return await r.text();
+                          }""", data)
+                  except Exception as e:
+                      return {"ok": False, "err": str(e)}
+                  try:
+                      return json.loads(txt)
+                  except json.JSONDecodeError:
+                      if "just a moment" in txt.lower():
+                          self.page.goto(BASE + "/index.php", wait_until="domcontentloaded")
+                          self.clear_challenge()
+                          return {"ok": False, "cf": True, "http": 403}
+                      return {"ok": False, "http": 0, "raw": txt[:160]}
+
+              def note(self, slug):
+                  url = BASE + "/note.php?slug=" + urllib.parse.quote(slug)
+                  try:
+                      self.page.goto(url, wait_until="domcontentloaded")
+                      if "just a moment" in self.page.title().lower():
+                          self.clear_challenge()
+                          self.page.goto(url, wait_until="domcontentloaded")
+                      return self.page.content()
+                  except Exception:
+                      return ""
+
+              def close(self):
+                  try:
+                      self.browser.close()
+                      self.pw.stop()
+                  except Exception:
+                      pass
+
+
+          class CffiClient:
+              name = "curl_cffi"
+
+              def __init__(self):
+                  from curl_cffi import requests as cffi_requests
+                  self._r = cffi_requests
+                  self.s = cffi_requests.Session(impersonate="chrome")
+
+              def api(self, action, **fields):
+                  try:
+                      r = self.s.post(BASE + "/api.php", data={"action": action, **fields},
+                                      headers=HDRS, timeout=30)
+                  except Exception as e:
+                      return {"ok": False, "err": str(e)}
+                  try:
+                      return json.loads(r.text)
+                  except json.JSONDecodeError:
+                      return {"ok": False, "http": r.status_code,
+                              "cf": r.status_code in (403, 503), "raw": r.text[:160]}
+
+              def note(self, slug):
+                  try:
+                      r = self.s.get(BASE + "/note.php?slug=" + urllib.parse.quote(slug),
+                                     headers=HDRS, timeout=30)
+                      return r.text
+                  except Exception:
+                      return ""
+
+              def close(self):
+                  pass
+
+
+          class UrllibClient:
+              name = "urllib"
+
+              def __init__(self):
+                  self.op = urllib.request.build_opener(
+                      urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+              def _req(self, url, data=None):
                   payload = urllib.parse.urlencode(data).encode() if data else None
-                  req = urllib.request.Request(
-                      url, data=payload, headers=HDRS,
-                      method="POST" if data else "GET")
+                  req = urllib.request.Request(url, data=payload, headers=HDRS,
+                                               method="POST" if data else "GET")
                   try:
                       with self.op.open(req, timeout=30) as r:
                           return r.status, r.read().decode("utf-8", "replace")
@@ -135,18 +230,50 @@ jobs:
                   except Exception as e:
                       return 0, f"__ERR__{e}"
 
+              def api(self, action, **fields):
+                  status, raw = self._req(BASE + "/api.php", {"action": action, **fields})
+                  if raw.startswith("__ERR__"):
+                      return {"ok": False, "err": raw[7:]}
+                  try:
+                      return json.loads(raw)
+                  except json.JSONDecodeError:
+                      return {"ok": False, "http": status,
+                              "cf": status in (403, 503), "raw": raw[:160]}
 
-          def api(cli, action, **fields):
-              body = {"action": action, **fields}
-              status, raw = cli.request(BASE + "/api.php", body)
-              if raw.startswith("__ERR__"):
-                  return {"ok": False, "err": raw[7:], "http": status}
+              def note(self, slug):
+                  status, raw = self._req(BASE + "/note.php?slug=" + urllib.parse.quote(slug))
+                  return raw
+
+              def close(self):
+                  pass
+
+
+          def make_client():
+              forced = os.environ.get("PP_BACKEND", "").strip().lower()
+              if forced == "curl_cffi":
+                  print("[net] forced curl_cffi")
+                  return CffiClient()
+              if forced == "urllib":
+                  print("[net] forced urllib")
+                  return UrllibClient()
               try:
-                  return json.loads(raw)
-              except json.JSONDecodeError:
-                  return {"ok": False, "http": status, "cf": status in (403, 503), "raw": raw[:160]}
+                  import playwright  # noqa: F401
+              except Exception as e:
+                  print(f"[net] playwright not installed: {str(e)[:80]}")
+              else:
+                  try:
+                      return PlaywrightClient()
+                  except Exception as e:
+                      print(f"[net] playwright failed: {str(e)[:120]}")
+              try:
+                  return CffiClient()
+              except Exception:
+                  return UrllibClient()
 
 
+          # --------------------------------------------------------------------------
+          # parsing
+          # --------------------------------------------------------------------------
           def clean(s):
               s = re.sub(r"<[^>]+>", " ", s or "")
               return htmlmod.unescape(re.sub(r"\s+", " ", s)).strip()
@@ -190,12 +317,11 @@ jobs:
 
 
           def fetch_slug(cli, slug):
-              status, body = cli.request(BASE + "/note.php?slug=" + urllib.parse.quote(slug))
-              return parse_note(body, slug)
+              return parse_note(cli.note(slug), slug)
 
 
           def claim(cli, game):
-              j = api(cli, "start_claim", game_type=game)
+              j = cli.api("start_claim", game_type=game)
               if j.get("cf"):
                   return None, f"cloudflare {j.get('http')}"
               if not j.get("ok"):
@@ -254,79 +380,92 @@ jobs:
               ap.add_argument("--out", default="accounts.txt")
               a = ap.parse_args()
 
-              cli = Client()
               open(a.out, "a", encoding="utf-8").close()
 
-              print(f"[net] {'curl_cffi/' + IMPERSONATIONS[cli.idx] if _HAVE_CFFI else 'urllib'}")
+              cli = make_client()
+              print(f"[net] {cli.name}")
 
-              if a.slug:
-                  acc = fetch_slug(cli, a.slug)
-                  acc["game"] = "Direct"
-                  print_acc(acc)
-                  return
+              try:
+                  if a.slug:
+                      acc = fetch_slug(cli, a.slug)
+                      acc["game"] = "Direct"
+                      print_acc(acc)
+                      return
 
-              st = api(cli, "sync_ip")
-              if st.get("ok"):
-                  print(f"[ip] {st.get('ip')} | blocked={st.get('ip_blocked')} | "
-                        f"LQ used={st.get('lq_daily_used')} ZS used={st.get('zs_daily_used')} | "
-                        f"avail={st.get('avail_count')}/{st.get('zs_avail_count')}")
-              elif st.get("cf"):
-                  print(f"[ip] Cloudflare chặn (HTTP {st.get('http')})")
-              else:
-                  print("[ip]", st)
+                  st = cli.api("sync_ip")
+                  if st.get("ok"):
+                      print(f"[ip] {st.get('ip')} | blocked={st.get('ip_blocked')} | "
+                            f"LQ used={st.get('lq_daily_used')} ZS used={st.get('zs_daily_used')} | "
+                            f"avail={st.get('avail_count')}/{st.get('zs_avail_count')}")
+                  elif st.get("cf"):
+                      print(f"[ip] Cloudflare chặn (HTTP {st.get('http')})")
+                  else:
+                      print("[ip]", st)
 
-              games = ["lienquan", "zingspeed"] if a.game == "both" else [a.game]
-              got = []
-              last_err = ""
+                  games = ["lienquan", "zingspeed"] if a.game == "both" else [a.game]
+                  got = []
+                  last_err = ""
 
-              for attempt in range(1, a.retries + 1):
-                  user = "pp%06d" % random.randint(0, 999999)
-                  reg = api(cli, "register", username=user, password="Bench#2026")
-                  if not reg.get("ok"):
-                      last_err = str(reg.get("msg") or reg.get("err") or reg)
-                      print(f"[{attempt}] register fail: {last_err}")
-                      time.sleep(3)
-                      continue
+                  for attempt in range(1, a.retries + 1):
+                      user = "pp%06d" % random.randint(0, 999999)
+                      reg = cli.api("register", username=user, password="Bench#2026")
+                      if not reg.get("ok"):
+                          last_err = str(reg.get("msg") or reg.get("err") or reg)
+                          print(f"[{attempt}] register fail: {last_err[:120]}")
+                          time.sleep(3)
+                          continue
 
-                  for g in list(games):
-                      acc, err = claim(cli, g)
-                      if acc and acc.get("ok"):
-                          got.append(acc)
-                          games.remove(g)
-                          print_acc(acc)
-                      else:
-                          last_err = str(err)
-                          print(f"[{attempt}] {g}: {err}")
-                  if not games:
-                      break
-                  time.sleep(2)
+                      for g in list(games):
+                          acc, err = claim(cli, g)
+                          if acc and acc.get("ok"):
+                              got.append(acc)
+                              games.remove(g)
+                              print_acc(acc)
+                          else:
+                              last_err = str(err)
+                              print(f"[{attempt}] {g}: {err}")
+                      if not games:
+                          break
+                      time.sleep(2)
 
-              if not got:
+                  if not got:
+                      with open(a.out, "a", encoding="utf-8") as f:
+                          f.write(f"# FAILED | ip={st.get('ip')} | LQ used={st.get('lq_daily_used')} "
+                                  f"ZS used={st.get('zs_daily_used')} | last={last_err[:200]}\n")
+                      print("Không lấy được acc — IP runner có thể đã bị dùng hoặc bị chặn.")
+                      print("Lý do cuối:", last_err[:200])
+                      sys.exit(2)
+
                   with open(a.out, "a", encoding="utf-8") as f:
-                      f.write(f"# FAILED | ip={st.get('ip')} | LQ used={st.get('lq_daily_used')} "
-                              f"ZS used={st.get('zs_daily_used')} | last={last_err}\n")
-                  print("Không lấy được acc — IP runner có thể đã bị dùng hoặc bị chặn.")
-                  print("Lý do cuối:", last_err)
-                  sys.exit(2)
+                      for x in got:
+                          f.write(f"{x['game']}|{x['user']}|{x['pass']}|UID={x.get('uid','')}|"
+                                  f"rank={x.get('rank_max','')}|skin={x.get('skin','')}|"
+                                  f"lv={x.get('level','')}\n")
+                  print(f"\nĐã ghi {len(got)} acc vào {a.out}")
 
-              with open(a.out, "a", encoding="utf-8") as f:
-                  for x in got:
-                      f.write(f"{x['game']}|{x['user']}|{x['pass']}|UID={x.get('uid','')}|"
-                              f"rank={x.get('rank_max','')}|skin={x.get('skin','')}|"
-                              f"lv={x.get('level','')}\n")
-              print(f"\nĐã ghi {len(got)} acc vào {a.out}")
-
-              sp = os.environ.get("GITHUB_STEP_SUMMARY")
-              if sp:
-                  with open(sp, "a", encoding="utf-8") as f:
-                      f.write(summary_md(got))
+                  sp = os.environ.get("GITHUB_STEP_SUMMARY")
+                  if sp:
+                      with open(sp, "a", encoding="utf-8") as f:
+                          f.write(summary_md(got))
+              finally:
+                  cli.close()
 
 
           if __name__ == "__main__":
               main()
           PYEOF
-          python3 -m pip install --quiet --disable-pip-version-check curl_cffi || true
-          python3 getacc.py --game "${{ github.event.inputs.game }}" --retries "${{ github.event.inputs.retries }}" || true
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --quiet --disable-pip-version-check --upgrade pip
+          python -m pip install --quiet --disable-pip-version-check curl_cffi playwright
+          python -m playwright install --with-deps chromium \
+            || python -m playwright install chromium || true
+          sudo apt-get install -y xvfb >/dev/null 2>&1 || true
+          if command -v xvfb-run >/dev/null 2>&1; then
+            PP_HEADLESS=0 xvfb-run -a python getacc.py --game "${{ github.event.inputs.game }}" --retries "${{ github.event.inputs.retries }}" || true
+          else
+            PP_HEADLESS=1 python getacc.py --game "${{ github.event.inputs.game }}" --retries "${{ github.event.inputs.retries }}" || true
+          fi
           echo ""
           echo "===== ACC ====="
           cat accounts.txt 2>/dev/null || echo "(trống — IP runner bị dùng/chặn, trigger lại)"
